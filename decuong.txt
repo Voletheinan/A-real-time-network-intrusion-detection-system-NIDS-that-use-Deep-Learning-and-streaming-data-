@@ -1,0 +1,178 @@
+ĐỀ CƯƠNG ĐỒ ÁN MÔN HỌC
+Đề tài: Xây dựng hệ thống phát hiện xâm nhập mạng (NIDS) theo thời gian thực sử dụng Deep Learning và công nghệ xử lý dữ liệu luồng. 
+Chương 1: Tổng quan 
+1.1. Lý do chọn đề tài
+Trong bối cảnh công nghệ thông tin phát triển bùng nổ, các cuộc tấn công mạng đang gia tăng nhanh chóng cả về số lượng lẫn mức độ tinh vi, đặt ra những rủi ro nghiêm trọng cho hệ thống thông tin của các tổ chức và doanh nghiệp. Vì vậy, nhu cầu phát hiện sớm và ngăn chặn kịp thời các hành vi xâm nhập trái phép trở nên cấp thiết hơn bao giờ hết. Tuy nhiên, các hệ thống phát hiện xâm nhập truyền thống sử dụng phương pháp dựa trên chữ ký đang bộc lộ nhiều hạn chế, đặc biệt là khả năng thích ứng kém với các dạng tấn công mới chưa được định danh. Do đó, việc áp dụng phương pháp phát hiện bất thường kết hợp với trí tuệ nhân tạo và học sâu được xem là hướng tiếp cận hiệu quả nhằm nâng cao khả năng nhận diện các mối đe dọa tiềm ẩn [1].
+Bên cạnh đó, môi trường mạng hiện đại liên tục phát sinh dữ liệu với khối lượng khổng lồ, đòi hỏi hệ thống phải có năng lực xử lý theo thời gian thực. Việc chuyển dịch từ mô hình xử lý theo lô truyền thống sang ứng dụng công nghệ xử lý dữ liệu luồng đóng vai trò then chốt trong việc đảm bảo tốc độ phản hồi và tính kịp thời của hệ thống bảo mật [3].
+1.2. Mục tiêu đề tài
+Mục tiêu chính của đề tài là xây dựng mô hình học sâu (deep learning) sử dụng nền tảng TensorFlow nhằm phân loại lưu lượng mạng thành hai nhóm: bình thường và độc hại với độ chính xác cao.
+Bên cạnh đó, đề tài hướng đến việc thiết lập hệ thống giả lập luồng dữ liệu thời gian thực dựa trên bộ dữ liệu LUFlow, qua đó mô phỏng sát thực tế quá trình truyền tải và xử lý thông tin mạng. Trên cơ sở này, hệ thống sẽ được triển khai theo mô hình pipeline xử lý dữ liệu lớn, bao gồm đầy đủ các giai đoạn từ thu thập, phân tích đến trực quan hóa kết quả, góp phần nâng cao hiệu quả giám sát và phát hiện sớm các hành vi xâm nhập.
+1.3. Phạm vi nghiên cứu
+Phạm vi nghiên cứu của đề tài tập trung vào việc xây dựng và triển khai hệ thống phát hiện xâm nhập mạng theo thời gian thực dựa trên dữ liệu luồng. Trong đó, bộ dữ liệu LUFlow được sử dụng làm nguồn dữ liệu chính phục vụ quá trình huấn luyện, kiểm thử và mô phỏng dòng chảy dữ liệu. Bộ dữ liệu này cung cấp các thông tin chi tiết về lưu lượng mạng, bao gồm các nhóm đặc trưng định danh, thống kê và hành vi, đáp ứng tốt yêu cầu của bài toán phân loại trong hệ thống NIDS.
+Về mặt công nghệ, đề tài sử dụng ngôn ngữ lập trình Python và thư viện TensorFlow làm nền tảng cốt lõi để xử lý dữ liệu và xây dựng mô hình. Hệ thống tích hợp Apache Kafka đóng vai trò là nền tảng Message Broker để đảm bảo khả năng thu thập và phân phối dữ liệu thời gian thực. Đồng thời, Node.js được lựa chọn để phát triển Dashboard giám sát, hỗ trợ trực quan hóa kết quả phát hiện xâm nhập một cách sinh động.
+Về mặt thuật toán, đề tài tập trung nghiên cứu và ứng dụng kiến trúc lai ghép hybrid kết hợp giữa mạng nơ-ron tích chập một chiều 1D-CNN và mạng bộ nhớ ngắn-dài LSTM. Trong mô hình này, các lớp 1D-CNN đóng vai trò bộ trích xuất đặc trưng nhằm nhận diện các mẫu cục bộ và lọc nhiễu từ dữ liệu đầu vào. Kết quả sau đó được đưa vào lớp LSTM để khai thác các mối quan hệ chuỗi thời gian và sự phụ thuộc dài hạn của luồng mạng. Mô hình được tối ưu hóa để phân loại chính xác các nhãn bình thường và độc hại, được đánh giá qua các chỉ số: Accuracy, Precision, Recall và F1-Score 
+Chương 2: Cơ sở lý thuyết 
+2.1. Tổng quan về Phát hiện xâm nhập mạng (NIDS)
+Hệ thống phát hiện xâm nhập mạng (NIDS) là thành phần then chốt trong hạ tầng an toàn thông tin, đảm nhiệm chức năng giám sát, phân tích và phát hiện các hành vi bất thường hoặc truy cập trái phép trong lưu lượng mạng. Cơ chế hoạt động của NIDS dựa trên việc thu thập dữ liệu truyền tải thời gian thực để nhận diện các dấu hiệu tấn công hoặc các nguy cơ gây mất an toàn hệ thống.
+Xét về phương thức hoạt động, các hệ thống NIDS được phân loại thành hai nhóm chính: phát hiện dựa trên chữ ký và phát hiện dựa trên bất thường.
+•	Phương pháp dựa trên chữ ký: Tập trung đối chiếu dữ liệu hiện tại với cơ sở dữ liệu các mẫu tấn công đã được định danh trước đó. Phương pháp này có độ chính xác cao với các cuộc tấn công đã biết nhưng hạn chế trước các biến thể mới.
+•	Phương pháp dựa trên bất thường: Ứng dụng các mô hình học máy và học sâu để thiết lập hồ sơ hành vi bình thường của mạng, từ đó phát hiện các sai lệch đáng ngờ. Đây là hướng tiếp cận hiệu quả để nhận diện các cuộc tấn công zero-day hoặc các mẫu mã độc chưa từng xuất hiện [1].
+Trong khuôn khổ đề tài, nghiên cứu tập trung vào phương pháp phân tích dựa trên luồng, một cách tiếp cận tối ưu trong các hệ thống NIDS hiện đại. Thay vì phân tích sâu nội dung từng gói tin gây tốn kém tài nguyên, phương pháp này tổng hợp các gói tin liên quan thành một luồng dữ liệu nhằm phản ánh hành vi truyền thông tổng quát giữa các thiết bị. Một luồng mạng thường được định danh thông qua bộ tham số 5-tuple, bao gồm: địa chỉ IP nguồn, địa chỉ IP đích, cổng nguồn, cổng đích và giao thức truyền thông. Sự kết hợp giữa thông tin định danh này và các đặc trưng thống kê (như thời gian, kích thước, tần suất) cung cấp cơ sở dữ liệu đầu vào quan trọng cho quá trình trích xuất đặc trưng và huấn luyện mô hình học sâu.
+2.2. Cơ sở lý thuyết về học sâu và kiến trúc đề xuất
+2.2.1. Tổng quan về Học sâu và nền tảng TensorFlow
+Học sâu là một nhánh phát triển nâng cao của học máy, tập trung vào việc xây dựng và huấn luyện các mạng nơ-ron nhiều tầng nhằm tự động trích xuất đặc trưng và mô hình hóa các dữ liệu phức tạp. Trong phạm vi đề tài, TensorFlow – thư viện mã nguồn mở do Google phát triển – được lựa chọn làm nền tảng chính. TensorFlow không chỉ cung cấp hệ sinh thái tính toán hiệu năng cao mà còn hỗ trợ mạnh mẽ việc xây dựng, tối ưu hóa và triển khai các mô hình trí tuệ nhân tạo trên đa nền tảng.
+Mặc dù các kiến trúc nền tảng như mạng nơ-ron nhân tạo (ANN) có khả năng học các mối quan hệ phi tuyến tốt, nhưng chúng gặp hạn chế lớn khi xử lý dữ liệu chuỗi thời gian do thiếu cơ chế ghi nhớ ngữ cảnh quá khứ. Để khắc phục điều này và giải quyết bài toán phát hiện xâm nhập mạng theo thời gian thực với dữ liệu lớn, đề tài đề xuất sử dụng kiến trúc lai ghép.
+2.2.2. Kiến trúc lai ghép CNN-LSTM
+Mô hình đề xuất là sự kết hợp chiến lược giữa mạng nơ-ron tích chập (CNN) và mạng bộ nhớ ngắn-dài (LSTM). Việc lựa chọn kiến trúc này dựa trên các phân tích kỹ thuật sau:
+•	Tầng trích xuất đặc trưng: Mạng nơ-ron tích chập một chiều (1D-CNN) được bố trí ở tầng đầu tiên của mô hình. Khác với CNN truyền thống trong xử lý ảnh, 1D-CNN được thiết kế chuyên biệt cho dữ liệu dạng chuỗi. Các lớp tích chập đóng vai trò là bộ trích xuất đặc trưng, thực hiện quét qua các cửa sổ dữ liệu luồng mạng để nhận diện các mẫu cục bộ và lọc nhiễu. Đặc biệt, khi kết hợp với lớp pooling, 1D-CNN giúp giảm chiều dữ liệu đáng kể, từ đó giảm tải khối lượng tính toán và tăng tốc độ xử lý – một yếu tố then chốt cho các hệ thống thời gian thực [2].
+•	Tầng phân tích chuỗi: Đầu ra đã được tinh gọn từ lớp CNN sẽ được đưa vào Mạng bộ nhớ ngắn-dài (LSTM). Trong an ninh mạng, một cuộc tấn công thường không thể hiện qua một gói tin đơn lẻ mà là một chuỗi hành vi kéo dài. LSTM với cơ chế cổng nhớ ưu việt cho phép mô hình học được sự phụ thuộc dài hạn và ngữ cảnh thời gian giữa các gói tin, khắc phục triệt để vấn đề "quên" thông tin của các mạng RNN truyền thống.
+Tóm lại, sự kết hợp CNN-LSTM tận dụng được ưu điểm về tốc độ trích xuất đặc trưng của CNN và khả năng ghi nhớ ngữ cảnh của LSTM. Đây là phương pháp tối ưu giúp hệ thống vừa đạt độ chính xác cao trong việc phát hiện các hành vi bất thường, vừa đảm bảo hiệu năng xử lý luồng dữ liệu lớn với độ trễ thấp.
+2.3. Công nghệ Dữ liệu lớn và Xử lý luồng
+Trong kỷ nguyên số, các hệ thống thông tin hiện đại liên tục tạo ra khối lượng dữ liệu khổng lồ với tốc độ cao, đặc biệt là trong môi trường mạng máy tính nơi lưu lượng truyền tải phát sinh không ngừng. Loại dữ liệu này được định nghĩa là dữ liệu luồng, với đặc thù sinh ra liên tục, không giới hạn về dung lượng và đòi hỏi phải được thu thập, phân tích ngay tại thời điểm phát sinh.
+Khác với mô hình xử lý theo lô truyền thống vốn yêu cầu lưu trữ trọn vẹn dữ liệu trước khi xử lý mô hình xử lý luồng cho phép hệ thống phản hồi tức thì, giảm thiểu tối đa độ trễ và nâng cao năng lực giám sát thời gian thực. Đặc tính này đóng vai trò then chốt trong các bài toán đảm bảo an toàn mạng và phát hiện xâm nhập, nơi tốc độ phản ứng quyết định mức độ thiệt hại của hệ thống.
+Để triển khai hiệu quả kiến trúc này, đề tài lựa chọn Apache Kafka làm nền tảng trung gian truyền tải dữ liệu. Đây là hệ thống hoạt động theo mô hình phân tán, nổi bật với khả năng xử lý thông lượng lớn và độ ổn định cao. Kiến trúc vận hành của Kafka dựa trên cơ chế tách biệt giữa hai thành phần chính:
+•	Producer: Đảm nhiệm vai trò thu thập và đẩy dữ liệu từ nguồn phát sinh vào các chủ đề lưu trữ (topic).
+•	Consumer: Thực hiện việc nhận và xử lý dòng dữ liệu từ các topic này để phục vụ cho các tác vụ phân tích tiếp theo.
+Việc ứng dụng Apache Kafka giúp xây dựng một quy trình xử lý dữ liệu linh hoạt, đảm bảo tính toàn vẹn và khả năng mở rộng cho hệ thống phát hiện xâm nhập mạng theo thời gian thực [3].
+ 
+Chương 3: Phân tích và thiết kế hệ thống 
+3.1. Phân tích bộ dữ liệu LUFlow
+Bộ dữ liệu LUFlow được lựa chọn làm cơ sở dữ liệu chính cho đề tài. Đây là tập dữ liệu chuyên dụng cho bài toán phát hiện xâm nhập dựa trên luồng, được tổng hợp từ hệ thống bẫy tấn công (honeypot) kết hợp với dữ liệu đo lường từ xa (telemetry) trong môi trường mạng thực tế. Nguồn dữ liệu lai ghép này phản ánh đầy đủ cả hành vi truy cập hợp pháp lẫn các hoạt động tấn công, giúp tăng tính đa dạng và độ tin cậy cho quá trình huấn luyện mô hình so với các dữ liệu giả lập thuần túy.
+3.1.1. Quy mô dữ liệu thực nghiệm
+Để phục vụ cho quá trình huấn luyện và đánh giá mô hình, nhóm nghiên cứu dự kiến trích xuất dữ liệu thực nghiệm từ kho lưu trữ LUFlow với các thông số định lượng cụ thể như sau:
+•	Phiên bản dữ liệu: [Ví dụ: LUFlow 2020 / 2021 / ... ]
+•	Tổng số bản ghi (dòng): gồm 141 file CSV ~ 206,556,547 dòng 
+•	Tổng số thuộc tính (cột): 16 thuộc tính (bao gồm cả nhãn mục tiêu).
+3.1.2. Cấu trúc và mô tả chi tiết các thuộc tính
+Về cấu trúc, LUFlow cung cấp các nhóm thuộc tính đa dạng nhằm mô tả toàn diện hành vi truyền thông trong mạng:
+•	Nhóm đặc trưng định danh: Bao gồm các thông tin về địa chỉ IP nguồn/đích và cổng nguồn/đích. Các thông tin này đóng vai trò xác định danh tính thiết bị và thiết lập phiên kết nối trong hệ thống mạng.
+•	Nhóm đặc trưng thống kê: Phản ánh cường độ trao đổi dữ liệu thông qua các chỉ số như số byte gửi/nhận, số lượng gói tin và thời gian tồn tại của luồng. Đây là các dấu hiệu quan trọng để nhận diện các bất thường về lưu lượng.
+•	Nhóm đặc trưng hành vi nâng cao: Đáng chú ý là các chỉ số entropy và total entropy, được sử dụng để đo lường mức độ ngẫu nhiên và độ phức tạp của dữ liệu truyền tải. Các chỉ số này đặc biệt hiệu quả trong việc phát hiện các luồng dữ liệu bị mã hóa hoặc che giấu thông tin kỹ thuật thường thấy trong các cuộc tấn công tinh vi.
+Chi tiết về các thuộc tính dữ liệu được trình bày cụ thể trong bảng dưới đây:
+Bảng 3.1: Danh mục thuộc tính trong bộ dữ liệu LUFlow
+STT	Tên thuộc tính	Mô tả chi tiết	Phân nhóm
+1	src_ip	Địa chỉ IP nguồn (đã được ẩn danh hóa)	Định danh
+2	src_port	Số hiệu cổng nguồn	Định danh
+3	dest_ip	Địa chỉ IP đích (đã được ẩn danh hóa)	Định danh
+4	dest_port	Số hiệu cổng đích	Định danh
+5	protocol	Số hiệu giao thức (ví dụ: 6 - TCP, 17 - UDP)	Định danh
+6	bytes_in	Số byte truyền từ nguồn đến đích	Thống kê
+7	bytes_out	Số byte truyền từ đích về nguồn	Thống kê
+8	num_pkts_in	Tổng số gói tin từ nguồn đến đích	Thống kê
+9	num_pkts_out	Tổng số gói tin từ đích về nguồn	Thống kê
+10	duration	Thời gian kéo dài của luồng dữ liệu	Thống kê
+11	entropy	Độ hỗn loạn bit trên mỗi byte của trường dữ liệu	Hành vi
+12	total_entropy	Tổng độ hỗn loạn trên toàn bộ byte của luồng	Hành vi
+13	mean_ipt	Thời gian trung bình giữa các gói tin liên tiếp	Hành vi
+14	label	Nhãn phân loại (benign, malicious, outlier)	Nhãn dữ liệu
+15	time_start	Thời điểm bắt đầu phiên truyền (timestamp, giây từ Epoch)	Thời gian
+16	time_end	Thời điểm kết thúc phiên truyền (timestamp, giây từ Epoch)	Thời gian
+
+Đối với nhãn dữ liệu, các bản ghi trong LUFlow được phân loại thành ba nhóm chính: Bình thường (benign), độc hại (malicious) và ngoại lai (outlier). Sự phân bố nhãn này cho phép đề tài thiết lập bài toán phân loại phù hợp, đồng thời là cơ sở để đánh giá khả năng phân biệt giữa các loại hành vi mạng khác nhau của hệ thống.
+3.2. Kiến trúc hệ thống đề xuất
+Hệ thống phát hiện xâm nhập mạng theo thời gian thực được thiết kế theo mô hình kiến trúc phân tầng dạng đường ống. Cách tiếp cận này đảm bảo dòng chảy dữ liệu được xử lý liên tục, thông suốt từ khâu thu thập, phân tích đến hiển thị, đồng thời tối ưu hóa khả năng mở rộng và bảo trì của hệ thống khi xử lý dữ liệu lớn [3].
+Kiến trúc tổng thể bao gồm 4 mô-đun chức năng chính:
+•	Môđun nguồn dữ liệu (data producer): Thành phần này đảm nhận nhiệm vụ cung cấp dữ liệu đầu vào cho hệ thống và được chia thành hai phân hệ hoạt động song song để phục vụ kịch bản kiểm thử toàn diện:
+o	Trình giả lập nền: Đọc tuần tự dữ liệu từ bộ dataset LUFlow để mô phỏng lưu lượng mạng nền duy trì hoạt động liên tục của hệ thống.
+o	Giao diện tấn công chủ động: Là một ứng dụng web cho phép người dùng tùy biến và khởi tạo các gói tin tấn công theo nhu cầu. Thông qua giao diện này, người kiểm thử có thể chỉ định địa chỉ IP nguồn, IP đích và loại hình tấn công cụ thể. Các bản ghi dữ liệu nhân tạo này sau đó được đẩy trực tiếp vào luồng xử lý chung để kiểm chứng khả năng phản ứng tức thời của mô hình AI. 
+•	Môđun thu thập và truyền tải (data ingestion): Đóng vai trò là hệ thống trung gian tiếp nhận và phân phối dữ liệu, được triển khai trên nền tảng Apache Kafka. Hoạt động như một message broker, môđun này đảm bảo tính toàn vẹn và độ tin cậy cao của dữ liệu trong quá trình truyền tải từ nguồn phát đến bộ phận xử lý. Cơ chế này cũng giúp tách biệt giữa các thành phần, giảm thiểu nguy cơ nghẽn cổ chai và mất mát dữ liệu.
+•	Môđun phân tích và phát hiện (AI Engine): Đây là hạt nhân xử lý của hệ thống, hoạt động dưới vai trò consumer. Tại đây, luồng dữ liệu từ hàng đợi được tiếp nhận và trải qua các bước tiền xử lý (mã hóa, chuẩn hóa, trích xuất đặc trưng). Dữ liệu sau khi làm sạch được đưa vào mô hình Deep Learning (xây dựng trên TensorFlow) để thực hiện dự báo. Kết quả đầu ra sẽ xác định mức độ an toàn của từng luồng mạng, giúp phát hiện sớm các hành vi bất thường.
+•	Môđun giám sát trực quan (Dashboard): Cung cấp giao diện tương tác trực quan cho người quản trị hệ thống. Dashboard hiển thị thời gian thực các cảnh báo an ninh, biểu đồ thống kê lưu lượng và trạng thái hoạt động của mạng . Thông qua giao diện này, người quản trị có thể giám sát toàn diện tình hình an ninh và đưa ra các quyết định xử lý kịp thời.
+ 
+Chương 4: Triển khai thực hiện 
+4.1. Tiền xử lý dữ liệu
+Quy trình tiền xử lý dữ liệu  đóng vai trò then chốt trong việc đảm bảo chất lượng đầu vào cho mô hình deep learning. Trong đề tài này, dữ liệu thô từ bộ LUFlow trải qua các bước xử lý sau:
+•	Làm sạch dữ liệu: Loại bỏ các bản ghi chứa giá trị rỗng (null), các bản ghi trùng lặp hoặc các điểm dữ liệu nhiễu gây ảnh hưởng đến quá trình huấn luyện. Bước này giúp chuẩn hóa cấu trúc dữ liệu trước khi đưa vào tính toán.
+•	Mã hóa dữ liệu định danh: Các trường thông tin dạng chuỗi hoặc phân loại (categorical) như địa chỉ IP, giao thức mạng (TCP, UDP) được chuyển đổi sang dạng số học. Tùy thuộc vào đặc thù dữ liệu, các kỹ thuật như One-hot Encoding hoặc Label Encoding được áp dụng để mô hình có thể hiểu được mối quan hệ giữa các tham số mạng.
+•	Chuẩn hóa dữ liệu số: Các thuộc tính có biên độ giá trị lớn như thời gian tồn tại của luồng (duration) hay số lượng byte truyền tải được đưa về cùng một miền giá trị chuẩn (thường là đoạn [0, 1]) thông qua kỹ thuật Min-Max Scaling. Việc chuẩn hóa giúp giảm sự chênh lệch về thang đo, hỗ trợ thuật toán tối ưu hóa hội tụ nhanh hơn và nâng cao độ chính xác dự báo.
+4.2. Xây dựng và huấn luyện mô hình
+Quá trình xây dựng mô hình được thực hiện trên môi trường Python kết hợp với thư viện TensorFlow. Kiến trúc mô hình được thiết kế theo dạng lai ghép nhằm tận dụng ưu điểm của cả CNN và LSTM.
+Kiến trúc chi tiết:
+Lớp đầu vào: Tiếp nhận vector đặc trưng của luồng dữ liệu mạng sau khi tiền xử lý.
+•	Khối CNN (1D-CNN): Thực hiện tích chập một chiều để trích xuất các đặc trưng cục bộ quan trọng từ dữ liệu chuỗi, đóng vai trò như bộ lọc nhiễu và giảm chiều dữ liệu.
+•	Khối LSTM: Tiếp nhận đầu ra từ CNN để học các phụ thuộc dài hạn và ngữ cảnh thời gian của chuỗi hành vi mạng.
+•	Lớp Dropout: Được chèn giữa các lớp mạng để ngẫu nhiên loại bỏ một số nơron trong quá trình huấn luyện, giúp ngăn chặn hiện tượng quá khớp (overfitting).
+•	Lớp đầu ra: Sử dụng hàm kích hoạt sigmoid (cho phân loại nhị phân) hoặc softmax (cho đa lớp) để đưa ra xác suất dự đoán cuối cùng.
+Quá trình huấn luyện: Mô hình được tối ưu hóa thông qua thuật toán Adam, sử dụng hàm mất mát phù hợp (như Binary Cross-entropy). Các siêu tham số bao gồm tốc độ học (learning rate), kích thước lô (batch size) và số vòng lặp (epochs) được tinh chỉnh thực nghiệm để đạt được hiệu suất tốt nhất trên tập kiểm thử.
+4.3. Xây dựng pipeline xử lý luồng
+Hệ thống xử lý thời gian thực được triển khai dựa trên nền tảng Apache Kafka, đảm bảo khả năng chịu tải và độ trễ thấp. Pipeline bao gồm các thành phần chính:
+•	Thiết lập Message Broker: Cấu hình cụm Kafka (Cluster) với các Topic chuyên biệt để chứa luồng dữ liệu mạng.
+•	Triển khai Data Producer: Xây dựng các script Python đảm nhận hai nhiệm vụ song song:
+o	Đọc tuần tự dữ liệu từ file CSV (LUFlow) để giả lập lưu lượng nền.
+o	Đóng gói dữ liệu thành định dạng JSON và đẩy liên tục vào Kafka Topic.
+•	Triển khai AI Consumer: Xây dựng chương trình Consumer lắng nghe dữ liệu từ Kafka. Tại đây, mô hình TensorFlow đã huấn luyện được tải sẵn vào bộ nhớ (In-memory loading). Mỗi gói tin đến sẽ được tiền xử lý tức thời và đưa qua mô hình để phân loại mức độ an toàn.
+4.4. Xây dựng giao diện tương tác và giám sát
+Để hoàn thiện hệ thống, đề tài triển khai hai giao diện tương tác người dùng:
+•	Công cụ Giả lập Tấn công (Attack Simulation Interface): Xây dựng một giao diện web (sử dụng thư viện như Streamlit hoặc Flask) cho phép người dùng tùy chỉnh các tham số gói tin (IP nguồn/đích, loại tấn công) và gửi trực tiếp vào luồng xử lý. Công cụ này phục vụ cho việc kiểm thử tính phản hồi của hệ thống đối với các kịch bản tấn công chủ động.
+•	Dashboard Giám sát an ninh: Sử dụng Node.js để xây dựng giao diện hiển thị trung tâm. Dashboard kết nối với cơ sở dữ liệu kết quả để trực quan hóa:
+o	Biểu đồ lưu lượng mạng theo thời gian thực.
+o	Danh sách cảnh báo các IP có hành vi bất thường/độc hại.
+o	Thống kê tỷ lệ các loại hình tấn công đã phát hiện.
+ 
+Chương 5: Đánh giá kết quả và kiểm thử 
+5.1. Tiêu chí đánh giá mô hình
+Để đánh giá toàn diện hiệu quả phân loại của mô hình CNN-LSTM, đề tài sử dụng tập hợp các phương pháp và chỉ số định lượng sau:
+Ma trận nhầm lẫn (confusion matrix): Đây là công cụ nền tảng để phân tích chi tiết kết quả dự báo. Ma trận cho phép xác định rõ số lượng mẫu được phân loại đúng (true positive, true negative) và các trường hợp sai lệch. Quan trọng nhất, nó giúp nhận diện hai loại lỗi nghiêm trọng trong an ninh mạng:
+•	Bỏ sót tấn công (false negative): Hệ thống coi luồng độc hại là bình thường, gây nguy hiểm trực tiếp.
+•	Cảnh báo sai (false positive): Hệ thống coi luồng bình thường là độc hại, gây phiền nhiễu cho người quản trị.
+Bộ chỉ số hiệu năng:
+•	Accuracy (độ chính xác toàn thể): Phản ánh tỷ lệ dự đoán đúng trên tổng số mẫu. Tuy nhiên, chỉ số này chỉ mang tính tham khảo do dữ liệu mạng thường bị mất cân bằng.
+•	Precision (độ chính xác): Đo lường độ tin cậy của các cảnh báo. Precision cao đồng nghĩa với việc ít báo động giả.
+•	Recall (độ phủ): Đo lường khả năng phát hiện "sạch" các cuộc tấn công. Đối với hệ thống NIDS, recall là chỉ số tối quan trọng vì mục tiêu cao nhất là không được bỏ sót mối đe dọa.
+•	F1-Score: Là trung bình điều hòa giữa precision và recall. Đây được chọn là thước đo chính để đánh giá mô hình, giúp đảm bảo sự cân bằng giữa việc phát hiện đúng tấn công và giảm thiểu báo động giả [2], đặc biệt trong bối cảnh dữ liệu LUFlow có sự chênh lệch lớn giữa số lượng mẫu bình thường và độc hại
+5.2. Đánh giá hiệu năng hệ thống thời gian thực
+Bên cạnh độ chính xác của thuật toán AI, khả năng vận hành của hệ thống trong môi trường thực tế được đánh giá qua các thông số kỹ thuật.
+Thông lượng xử lý (throughput): Đo lường số lượng bản ghi (records) hoặc gói tin mà hệ thống có thể xử lý trong một giây (records/sec). Chỉ số này chứng minh khả năng chịu tải của kiến trúc Kafka và pipeline khi lưu lượng mạng tăng cao.
+Độ trễ xử lý (latency): Khoảng thời gian tính từ lúc gói tin được đẩy vào hệ thống (producer) đến khi kết quả cảnh báo hiển thị trên dashboard. Độ trễ thấp (tính bằng mili-giây) là yêu cầu bắt buộc đối với hệ thống giám sát thời gian thực.
+Mức tiêu thụ tài nguyên: Đánh giá mức độ chiếm dụng CPU và RAM của các tiến trình Docker/Python khi hệ thống hoạt động ở tải trọng cao.
+5.3. Kịch bản kiểm thử thực nghiệm
+Để kiểm chứng tính khả thi và độ ổn định, hệ thống được vận hành theo quy trình kiểm thử với hai kịch bản song song:
+Kịch bản 1: Giám sát lưu lượng nền (background traffic) Sử dụng mô-đun Data Producer để phát lại (replay) tuần tự tập dữ liệu kiểm thử từ LUFlow. Kịch bản này nhằm chứng minh hệ thống hoạt động ổn định, dashboard cập nhật liên tục các thông số thống kê và biểu đồ lưu lượng theo thời gian thực mà không bị gián đoạn.
+Kịch bản 2: Tấn công chủ động (Active Attack Injection) Sử dụng giao diện giả lập tấn công để thực hiện tiêm các gói tin độc hại vào luồng dữ liệu đang chạy.
+•	Thao tác: Người kiểm thử chọn loại tấn công, nhập IP nguồn giả định và nhấn nút gửi.
+•	Kết quả kỳ vọng: Ngay lập tức, dashboard giám sát phải hiển thị cảnh báo đỏ (alert) tương ứng với IP và loại tấn công vừa gửi, đồng thời độ trễ phát hiện phải nằm trong ngưỡng cho phép. Kịch bản này chứng minh khả năng phản ứng tức thời của mô hình đối với các mối đe dọa bất ngờ.
+ 
+Chương 6: Kết luận và Hướng phát triển
+6.1. Kết quả đạt được
+Tính đến giai đoạn hiện tại, đề tài đã hoàn thành việc xây dựng khung lý thuyết vững chắc và thiết kế chi tiết cho hệ thống phát hiện xâm nhập mạng theo thời gian thực. Các kết quả cụ thể bao gồm:
+Về kiến trúc hệ thống: Đã thiết lập hoàn chỉnh mô hình pipeline xử lý dữ liệu lớn, đảm bảo tính liên tục từ khâu thu thập (data ingestion với Apache Kafka), xử lý (AI Engine) đến trực quan hóa (dashboard). Kiến trúc này được tích hợp thêm giao diện giả lập tấn công, cho phép kiểm thử tính linh hoạt của hệ thống trước các kịch bản tấn công chủ động.
+Về mô hình thuật toán: Đã xác định và đề xuất kiến trúc lai ghép 1D-CNN + LSTM. Đây là phương pháp tiếp cận tối ưu, kết hợp khả năng trích xuất đặc trưng nhanh của CNN và khả năng ghi nhớ chuỗi thời gian của LSTM, giải quyết hiệu quả bài toán phân loại lưu lượng độc hại với độ trễ thấp.
+Về dữ liệu: Đã phân tích và lựa chọn bộ dữ liệu LUFlow làm cơ sở thực nghiệm. Quy trình tiền xử lý, mã hóa và chuẩn hóa dữ liệu đã được thiết kế chi tiết để phù hợp với đầu vào của mô hình deep learning.
+Những kết quả này tạo tiền đề vững chắc để chứng minh tính khả thi của việc ứng dụng deep learning kết hợp với công nghệ xử lý luồng (streaming) trong lĩnh vực an toàn thông tin hiện đại
+6.2. Hạn chế
+Bên cạnh những kết quả đạt được, đề tài vẫn còn tồn tại một số hạn chế do giới hạn về thời gian và phạm vi nghiên cứu:
+Môi trường thử nghiệm: Hệ thống hiện tại chủ yếu vận hành trên môi trường giả lập (simulation) với dữ liệu tái hiện. Việc triển khai trên hạ tầng mạng vật lý quy mô lớn (production) với lưu lượng thực tế hàng triệu gói tin/giây đòi hỏi tài nguyên phần cứng lớn hơn phạm vi hiện tại của đồ án.
+Khả năng xử lý mã hóa: Mô hình tập trung vào phân tích luồng (flow-based) dựa trên tiêu đề gói tin và thống kê. Đối với các luồng dữ liệu được mã hóa toàn phần (như HTTPS/TLS 1.3) hoặc sử dụng kỹ thuật che giấu thông tin tiên tiến (steganography), độ chính xác của việc phát hiện có thể bị ảnh hưởng.
+Sự phụ thuộc vào dữ liệu mẫu: Mô hình được huấn luyện dựa trên bộ dữ liệu LUFlow. Mặc dù đây là bộ dữ liệu chất lượng, nhưng trong thực tế, các cuộc tấn công mạng luôn biến đổi không ngừng (zero-day attacks), dẫn đến nguy cơ mô hình có thể gặp khó khăn khi đối mặt với các dạng tấn công hoàn toàn mới chưa có trong tập huấn luyện.
+6.3. Hướng phát triển
+Để nâng cao hiệu quả và tính ứng dụng thực tiễn, đề tài đề xuất các hướng phát triển trong tương lai như sau:
+Tích hợp cơ chế học liên tục (continuous learning): Xây dựng quy trình tự động cập nhật mô hình (MLOps). Khi hệ thống phát hiện các mẫu dữ liệu mới hoặc bị người quản trị gán nhãn sai, dữ liệu này sẽ được đưa ngược lại để huấn luyện lại mô hình định kỳ, giúp hệ thống thích nghi với các biến thể tấn công mới.
+Nâng cấp thành hệ thống ngăn chặn (IPS): Mở rộng chức năng từ phát hiện sang ngăn chặn. Khi phát hiện tấn công với độ tin cậy cao, hệ thống có thể tự động gửi lệnh đến firewall hoặc router để chặn IP nguồn ngay lập tức.
+Mở rộng phạm vi giao thức: Nghiên cứu và tinh chỉnh mô hình để hỗ trợ phân tích đa dạng các giao thức mạng IoT và công nghiệp (như MQTT, CoAP, Modbus), mở rộng khả năng bảo vệ cho các hệ thống không chỉ giới hạn ở mạng máy tính truyền thống.
+ 
+Kế hoạch thực hiện
+Tuần	Giai đoạn	Nội dung công việc chi tiết	Kết quả bàn giao
+Tuần 1	Khởi tạo & Nghiên cứu	- Nghiên cứu lý thuyết deep learning, Kafka.
+- Phân tích cấu trúc bộ dữ liệu LUFlow.
+- Cài đặt môi trường phát triển (Python, TensorFlow, Docker).	- Báo cáo tổng quan.
+- Môi trường code sẵn sàng.
+Tuần 2	Xử lý dữ liệu & Base Model	- Viết script tiền xử lý dữ liệu (làm sạch, mã hóa).
+- Xây dựng và huấn luyện mô hình cơ bản (CNN) để đánh giá sơ bộ.	- Dataset đã chuẩn hóa.
+- Baseline Model.
+Tuần 3	Tối ưu Model & Streaming	- Cài đặt kiến trúc Hybrid CNN-LSTM và tinh chỉnh tham số.
+- Cấu hình Apache Kafka (Producer/Consumer).
+- Viết script giả lập luồng dữ liệu.	- Model hoàn chỉnh.
+- Hệ thống gửi/nhận tin nhắn qua Kafka.
+Tuần 4	Tích hợp hệ thống	- Kết nối Model vào Consumer để dự báo thời gian thực.
+- Xây dựng Web Tấn công (Attack Tool) để inject gói tin.
+- Hoàn thiện pipeline toàn trình.	- Hệ thống hoạt động End-to-End.
+- Tool giả lập tấn công.
+Tuần 5	Dashboard & Báo cáo	- Xây dựng Dashboard giám sát (Node.js/Streamlit).
+- Chạy kịch bản demo kiểm thử.
+- Viết báo cáo tổng kết và slide thuyết trình.	- Dashboard trực quan.
+- Báo cáo hoàn chỉnh.
+ 
+Tài Liệu Tham Khảo
+[1] Deep learning-driven methods for network-based intrusion detection systems: Tổng quan hệ thống về các phương pháp DL cho NIDS, nhấn mạnh anomaly detection và xử lý traffic phức tạp.
+[2] Real-Time Network Intrusion Detection System Using Deep Learning: Đề xuất hệ thống NIDS thời gian thực dùng CNN để phân loại traffic, đánh giá trên dataset như NSL-KDD và CICIDS2017, đạt độ chính xác cao với low false positives.
+[3] Machine learning based network intrusion detection for big data streaming: Kiến trúc NIDS thời gian thực cho dữ liệu IoT streaming, pipeline ingestion-processing.
