@@ -1,0 +1,186 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const methodOverride = require('method-override')
+const path = require('path');
+const cookieParser = require('cookie-parser');
+const session = require('express-session');
+const flash = require('express-flash');
+const moment = require('moment')
+
+// Route
+const clientRoutes = require('./routers/client/index.route');
+const adminRoutes = require('./routers/admin/index.route');
+const system = require('./config/system');
+
+
+// Main
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: {
+        origin: "*",
+        methods: ["GET", "POST"]
+    }
+});
+
+app.use(methodOverride('_method'))
+const port = process.env.PORT || 3000;
+
+// app.use(bodyParser.urlencoded({ extended: false }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+// set view engine PUG
+app.set('views', path.join(__dirname, 'views'));
+app.set('view engine', 'pug');
+
+//Flash message
+app.use(cookieParser('afasdhgwerw'));
+app.use(session({ cookie: { maxAge: 60000 }}));
+app.use(flash());
+
+// App local variables
+app.locals.moment = moment;
+app.locals.prefixAdmin = system.prefixAdmin;
+
+// TinyMCE
+app.use('/tinymce', express.static(path.join(__dirname, 'node_modules', 'tinymce')));
+// End TinyMCE
+
+// ============================================================
+// Socket.IO - Real-time Dashboard
+// ============================================================
+const dashboardState = {
+    connected: 0,
+    stats: {
+        total: 0,
+        benign: 0,
+        malicious: 0,
+        outlier: 0,
+        alerts: 0
+    },
+    systemStatus: {
+        kafka: false,
+        model: false,
+        mongodb: false,
+        consumer: false
+    }
+};
+
+io.on('connection', (socket) => {
+    dashboardState.connected++;
+    console.log(`📊 Dashboard client connected (${dashboardState.connected} total)`);
+    
+    // Send current state to new client
+    socket.emit('system-status', dashboardState.systemStatus);
+    socket.emit('stats-update', { stats: dashboardState.stats });
+    
+    socket.on('disconnect', () => {
+        dashboardState.connected--;
+        console.log(`📊 Dashboard client disconnected (${dashboardState.connected} total)`);
+    });
+});
+
+// Export io for external use (e.g., from API routes)
+app.set('io', io);
+app.set('dashboardState', dashboardState);
+
+// ============================================================
+// API Endpoints
+// ============================================================
+
+// Receive predictions from AI Consumer
+app.post('/api/prediction', (req, res) => {
+    const prediction = req.body;
+    
+    // Update stats
+    dashboardState.stats.total++;
+    if (prediction.class_name === 'benign' || prediction.prediction === 'benign') {
+        dashboardState.stats.benign++;
+    } else if (prediction.class_name === 'malicious' || prediction.prediction === 'malicious') {
+        dashboardState.stats.malicious++;
+        dashboardState.stats.alerts++;
+    } else if (prediction.class_name === 'outlier' || prediction.prediction === 'outlier') {
+        dashboardState.stats.outlier++;
+    }
+    
+    // Broadcast to all dashboard clients
+    io.emit('prediction', prediction);
+    
+    res.json({ success: true });
+});
+
+// Batch predictions endpoint
+app.post('/api/predictions/batch', (req, res) => {
+    const { predictions } = req.body;
+    
+    if (Array.isArray(predictions)) {
+        predictions.forEach(prediction => {
+            dashboardState.stats.total++;
+            if (prediction.class_name === 'benign') dashboardState.stats.benign++;
+            else if (prediction.class_name === 'malicious') {
+                dashboardState.stats.malicious++;
+                dashboardState.stats.alerts++;
+            }
+            else if (prediction.class_name === 'outlier') dashboardState.stats.outlier++;
+            
+            io.emit('prediction', prediction);
+        });
+    }
+    
+    res.json({ success: true, count: predictions?.length || 0 });
+});
+
+// Get current stats
+app.get('/api/stats', (req, res) => {
+    res.json(dashboardState.stats);
+});
+
+// Get/Update system status
+app.get('/api/system-status', (req, res) => {
+    res.json(dashboardState.systemStatus);
+});
+
+app.post('/api/system-status', (req, res) => {
+    const { kafka, model, mongodb, consumer } = req.body;
+    
+    if (kafka !== undefined) dashboardState.systemStatus.kafka = kafka;
+    if (model !== undefined) dashboardState.systemStatus.model = model;
+    if (mongodb !== undefined) dashboardState.systemStatus.mongodb = mongodb;
+    if (consumer !== undefined) dashboardState.systemStatus.consumer = consumer;
+    
+    io.emit('system-status', dashboardState.systemStatus);
+    res.json({ success: true });
+});
+
+// Reset stats
+app.post('/api/stats/reset', (req, res) => {
+    dashboardState.stats = {
+        total: 0,
+        benign: 0,
+        malicious: 0,
+        outlier: 0,
+        alerts: 0
+    };
+    io.emit('stats-update', { stats: dashboardState.stats });
+    res.json({ success: true });
+});
+
+// ============================================================
+// Routes
+// ============================================================
+clientRoutes(app);
+adminRoutes(app);
+
+app.use((req, res) => {
+    res.status(404).render('client/pages/errors/404', {
+        title: 'Trang không tồn tại'
+    });
+});
+
+server.listen(port, () => {
+    console.log(`🚀 NIDS Dashboard: http://localhost:${port}`);
+    console.log(`📊 Admin Panel: http://localhost:${port}${system.prefixAdmin}/dashboard`);
+    console.log(`🔌 Socket.IO ready for real-time updates`);
+});

@@ -1,3 +1,11 @@
+# Data files (large datasets)
+Data/
+processed_data/
+*.keras
+*.h5
+*.joblib
+*.csv
+
 # Logs
 logs
 *.log
