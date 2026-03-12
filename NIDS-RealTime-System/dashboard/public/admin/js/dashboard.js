@@ -610,8 +610,8 @@ document.addEventListener('DOMContentLoaded', () => {
     checkSystemStatus();
     setInterval(checkSystemStatus, 30000);
     
-    // Demo mode - giả lập dữ liệu traffic real-time
-    startDemoMode();
+    // Demo mode disabled - using real data from Kafka consumer
+    // startDemoMode();
     
     console.log('Dashboard ready');
 });
