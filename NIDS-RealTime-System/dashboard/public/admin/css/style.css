@@ -260,7 +260,7 @@
 
 /* Chart Containers */
 .chart-container-sm {
-    height: 120px;
+    height: 160px;
     position: relative;
 }
 
@@ -729,4 +729,228 @@
 
 .upload-image-clear:hover {
   background: #d9363e;
+}
+
+/* ============================================================
+   Alert Toast Notifications
+   ============================================================ */
+#toast-container {
+    position: fixed;
+    top: 80px;
+    right: 20px;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 380px;
+}
+
+.toast-notification {
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+    padding: 16px 20px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    animation: toastSlideIn 0.3s ease-out;
+    border-left: 4px solid var(--danger);
+    position: relative;
+    overflow: hidden;
+}
+
+.toast-notification.toast-malicious {
+    border-left-color: var(--danger);
+}
+
+.toast-notification.toast-outlier {
+    border-left-color: var(--warning);
+}
+
+.toast-notification.toast-hide {
+    animation: toastSlideOut 0.3s ease-in forwards;
+}
+
+.toast-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.toast-malicious .toast-icon {
+    background: rgba(220, 53, 69, 0.1);
+    color: var(--danger);
+}
+
+.toast-outlier .toast-icon {
+    background: rgba(255, 193, 7, 0.15);
+    color: #D39E00;
+}
+
+.toast-icon i {
+    font-size: 20px;
+}
+
+.toast-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.toast-title {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--gray-900);
+    margin-bottom: 4px;
+}
+
+.toast-message {
+    font-size: 12px;
+    color: var(--gray-500);
+    line-height: 1.4;
+}
+
+.toast-message strong {
+    color: var(--gray-700);
+}
+
+.toast-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: none;
+    border: none;
+    color: var(--gray-400);
+    cursor: pointer;
+    padding: 4px;
+    line-height: 1;
+    font-size: 16px;
+}
+
+.toast-close:hover {
+    color: var(--gray-700);
+}
+
+.toast-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: var(--danger);
+    animation: toastProgress 5s linear forwards;
+}
+
+.toast-outlier .toast-progress {
+    background: var(--warning);
+}
+
+@keyframes toastSlideIn {
+    from {
+        opacity: 0;
+        transform: translateX(100%);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes toastSlideOut {
+    from {
+        opacity: 1;
+        transform: translateX(0);
+    }
+    to {
+        opacity: 0;
+        transform: translateX(100%);
+    }
+}
+
+@keyframes toastProgress {
+    from { width: 100%; }
+    to { width: 0%; }
+}
+
+/* Screen Flash Effect */
+#screen-flash {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 9998;
+    opacity: 0;
+    transition: opacity 0.1s;
+}
+
+#screen-flash.flash-danger {
+    background: radial-gradient(circle at center, rgba(220, 53, 69, 0.15), transparent 70%);
+    animation: screenFlash 0.5s ease-out;
+}
+
+#screen-flash.flash-warning {
+    background: radial-gradient(circle at center, rgba(255, 193, 7, 0.15), transparent 70%);
+    animation: screenFlash 0.5s ease-out;
+}
+
+@keyframes screenFlash {
+    0% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
+/* Alert Toggle Switch */
+.alert-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(139, 21, 56, 0.08);
+    padding: 6px 12px;
+    border-radius: 20px;
+}
+
+.alert-toggle input[type="checkbox"] {
+    display: none;
+}
+
+.alert-toggle .toggle-label {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--gray-500);
+    transition: color 0.2s;
+}
+
+.alert-toggle input[type="checkbox"]:checked + .toggle-label {
+    color: var(--primary);
+}
+
+.alert-toggle input[type="checkbox"]:checked + .toggle-label i {
+    color: var(--success);
+}
+
+/* Panel shake animation for alerts */
+.panel-alert-shake {
+    animation: panelShake 0.5s ease-out;
+}
+
+@keyframes panelShake {
+    0%, 100% { transform: translateX(0); }
+    10%, 30%, 50%, 70%, 90% { transform: translateX(-2px); }
+    20%, 40%, 60%, 80% { transform: translateX(2px); }
+}
+
+/* Critical alert badge pulse */
+.alert-badge-pulse {
+    animation: badgePulse 1s infinite;
+}
+
+@keyframes badgePulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.2); opacity: 0.8; }
 }

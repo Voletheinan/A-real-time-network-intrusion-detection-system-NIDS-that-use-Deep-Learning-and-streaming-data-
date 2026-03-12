@@ -1,6 +1,6 @@
 /**
  * NIDS Dashboard - Professional Real-time JavaScript
- * Red/Maroon Theme Design
+ * Red/Maroon Theme Design with Alert System
  */
 
 // ============================================================
@@ -10,6 +10,8 @@ const CONFIG = {
     socketUrl: window.location.origin,
     maxDataPoints: 30,
     maxAlerts: 50,
+    maxToasts: 5,
+    toastDuration: 5000,
     colors: {
         primary: '#8B1538',
         primaryLight: '#A91E47',
@@ -18,6 +20,154 @@ const CONFIG = {
         warning: '#FFC107',
         info: '#17A2B8',
         gray: '#6C757D'
+    }
+};
+
+// ============================================================
+// Audio Alert System
+// ============================================================
+const AudioAlert = {
+    audioContext: null,
+    enabled: true,
+    lastPlayTime: 0,
+    minInterval: 500, // Min ms between sounds
+    
+    init() {
+        // Create audio context on first user interaction
+        document.addEventListener('click', () => this.unlock(), { once: true });
+        document.addEventListener('keydown', () => this.unlock(), { once: true });
+    },
+    
+    unlock() {
+        if (!this.audioContext) {
+            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.audioContext.state === 'suspended') {
+            this.audioContext.resume();
+        }
+    },
+    
+    playAlert(type = 'malicious') {
+        if (!this.enabled || !this.audioContext) return;
+        
+        // Throttle alerts
+        const now = Date.now();
+        if (now - this.lastPlayTime < this.minInterval) return;
+        this.lastPlayTime = now;
+        
+        try {
+            const oscillator = this.audioContext.createOscillator();
+            const gainNode = this.audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(this.audioContext.destination);
+            
+            if (type === 'malicious') {
+                // Urgent beep pattern for malicious
+                oscillator.frequency.value = 880;
+                oscillator.type = 'square';
+                gainNode.gain.setValueAtTime(0.15, this.audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.3);
+                oscillator.start();
+                oscillator.stop(this.audioContext.currentTime + 0.3);
+            } else if (type === 'outlier') {
+                // Softer tone for outlier
+                oscillator.frequency.value = 660;
+                oscillator.type = 'sine';
+                gainNode.gain.setValueAtTime(0.1, this.audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
+                oscillator.start();
+                oscillator.stop(this.audioContext.currentTime + 0.2);
+            }
+        } catch (e) {
+            console.error('Audio alert error:', e);
+        }
+    },
+    
+    toggle(enabled) {
+        this.enabled = enabled;
+    }
+};
+
+// ============================================================
+// Toast Notification System
+// ============================================================
+const ToastManager = {
+    container: null,
+    toasts: [],
+    
+    init() {
+        this.container = document.getElementById('toast-container');
+    },
+    
+    show(data) {
+        if (!this.container) return;
+        
+        // Limit toast count
+        while (this.toasts.length >= CONFIG.maxToasts) {
+            this.remove(this.toasts[0]);
+        }
+        
+        const toast = document.createElement('div');
+        const type = data.type || 'malicious';
+        toast.className = `toast-notification toast-${type}`;
+        toast.innerHTML = `
+            <div class="toast-icon">
+                <i class="bi ${type === 'malicious' ? 'bi-exclamation-triangle-fill' : 'bi-question-diamond-fill'}"></i>
+            </div>
+            <div class="toast-content">
+                <div class="toast-title">${type === 'malicious' ? '🚨 Threat Detected!' : '⚠️ Anomaly Detected'}</div>
+                <div class="toast-message">
+                    <strong>${data.srcIp || 'Unknown'}</strong> → <strong>${data.destIp || 'Unknown'}</strong><br>
+                    Confidence: ${data.confidence || '0'}%
+                </div>
+            </div>
+            <button class="toast-close" onclick="ToastManager.remove(this.parentElement)">&times;</button>
+            <div class="toast-progress"></div>
+        `;
+        
+        this.container.appendChild(toast);
+        this.toasts.push(toast);
+        
+        // Auto remove after duration
+        setTimeout(() => this.remove(toast), CONFIG.toastDuration);
+        
+        return toast;
+    },
+    
+    remove(toast) {
+        if (!toast || !toast.parentElement) return;
+        
+        toast.classList.add('toast-hide');
+        setTimeout(() => {
+            if (toast.parentElement) {
+                toast.parentElement.removeChild(toast);
+            }
+            const idx = this.toasts.indexOf(toast);
+            if (idx > -1) this.toasts.splice(idx, 1);
+        }, 300);
+    },
+    
+    clear() {
+        this.toasts.forEach(t => this.remove(t));
+    }
+};
+
+// ============================================================
+// Screen Flash Effect
+// ============================================================
+const ScreenFlash = {
+    element: null,
+    
+    init() {
+        this.element = document.getElementById('screen-flash');
+    },
+    
+    trigger(type = 'danger') {
+        if (!this.element) return;
+        this.element.className = '';
+        void this.element.offsetWidth; // Trigger reflow
+        this.element.classList.add(`flash-${type}`);
     }
 };
 
@@ -84,30 +234,84 @@ let threatGauge = null;
 let accuracyChart = null;
 
 function initCharts() {
-    // Traffic Mini Line Chart
+    // Traffic Multi-Line Chart (Benign, Malicious, Outlier)
     const trafficCtx = document.getElementById('traffic-mini-chart');
     if (trafficCtx) {
         trafficMiniChart = new Chart(trafficCtx, {
             type: 'line',
             data: {
                 labels: [],
-                datasets: [{
-                    data: [],
-                    borderColor: CONFIG.colors.primary,
-                    backgroundColor: 'rgba(139, 21, 56, 0.1)',
-                    fill: true,
-                    tension: 0.4,
-                    borderWidth: 2,
-                    pointRadius: 0
-                }]
+                datasets: [
+                    {
+                        label: 'Benign',
+                        data: [],
+                        borderColor: CONFIG.colors.success,
+                        backgroundColor: 'rgba(40, 167, 69, 0.1)',
+                        fill: false,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 0
+                    },
+                    {
+                        label: 'Malicious',
+                        data: [],
+                        borderColor: CONFIG.colors.danger,
+                        backgroundColor: 'rgba(220, 53, 69, 0.1)',
+                        fill: false,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 0
+                    },
+                    {
+                        label: 'Outlier',
+                        data: [],
+                        borderColor: CONFIG.colors.warning,
+                        backgroundColor: 'rgba(255, 193, 7, 0.1)',
+                        fill: false,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 0
+                    }
+                ]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
+                interaction: {
+                    mode: 'index',
+                    intersect: false
+                },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top',
+                        labels: {
+                            boxWidth: 12,
+                            padding: 8,
+                            font: { size: 10 },
+                            usePointStyle: true
+                        }
+                    },
+                    tooltip: {
+                        enabled: true,
+                        callbacks: {
+                            title: (items) => items[0]?.label || '',
+                            label: (ctx) => `${ctx.dataset.label}: ${ctx.raw}`
+                        }
+                    }
+                },
                 scales: {
-                    x: { display: false },
-                    y: { display: false, beginAtZero: true }
+                    x: {
+                        display: true,
+                        grid: { display: false },
+                        ticks: { font: { size: 9 }, maxTicksLimit: 6 }
+                    },
+                    y: {
+                        display: true,
+                        beginAtZero: true,
+                        grid: { color: 'rgba(0,0,0,0.05)' },
+                        ticks: { font: { size: 9 }, stepSize: 1 }
+                    }
                 }
             }
         });
@@ -308,8 +512,11 @@ function handlePrediction(data) {
         state.stats.malicious++;
         state.stats.alerts++;
         addAlert(data);
+        triggerMaliciousAlert(data);
     } else if (prediction === 'outlier') {
         state.stats.outlier++;
+        // Optional: Alert on outlier too (uncomment if needed)
+        // triggerOutlierAlert(data);
     }
     
     // Track accuracy
@@ -329,6 +536,49 @@ function handlePrediction(data) {
     
     // Update displays
     updateAllDisplays();
+}
+
+function triggerMaliciousAlert(data) {
+    // Play sound alert
+    AudioAlert.playAlert('malicious');
+    
+    // Show toast notification
+    ToastManager.show({
+        type: 'malicious',
+        srcIp: data.src_ip || data.source_ip || 'Unknown',
+        destIp: data.dest_ip || data.destination_ip || 'Unknown',
+        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(0) : '0'
+    });
+    
+    // Screen flash effect
+    ScreenFlash.trigger('danger');
+    
+    // Shake the alerts panel
+    const alertsPanel = document.querySelector('.alerts-container')?.closest('.panel');
+    if (alertsPanel) {
+        alertsPanel.classList.add('panel-alert-shake');
+        setTimeout(() => alertsPanel.classList.remove('panel-alert-shake'), 500);
+    }
+    
+    // Pulse alert badge
+    const badge = elements.newAlertsBadge;
+    if (badge) {
+        badge.classList.add('alert-badge-pulse');
+        setTimeout(() => badge.classList.remove('alert-badge-pulse'), 2000);
+    }
+}
+
+function triggerOutlierAlert(data) {
+    AudioAlert.playAlert('outlier');
+    
+    ToastManager.show({
+        type: 'outlier',
+        srcIp: data.src_ip || data.source_ip || 'Unknown',
+        destIp: data.dest_ip || data.destination_ip || 'Unknown',
+        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(0) : '0'
+    });
+    
+    ScreenFlash.trigger('warning');
 }
 
 function addAlert(data) {
@@ -493,8 +743,11 @@ function startPeriodicUpdates() {
             second: '2-digit' 
         });
         
-        // Calculate delta
+        // Calculate delta for each category
         const deltaTotal = state.stats.total - state.lastUpdate.total;
+        const deltaBenign = state.stats.benign - state.lastUpdate.benign;
+        const deltaMalicious = state.stats.malicious - state.lastUpdate.malicious;
+        const deltaOutlier = state.stats.outlier - state.lastUpdate.outlier;
         
         // Update traffic rate
         if (elements.trafficRate) elements.trafficRate.textContent = deltaTotal;
@@ -512,14 +765,18 @@ function startPeriodicUpdates() {
             elements.sessionDuration.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
         }
         
-        // Update traffic chart
+        // Update traffic chart with 3 categories
         if (trafficMiniChart) {
             trafficMiniChart.data.labels.push(now);
-            trafficMiniChart.data.datasets[0].data.push(deltaTotal);
+            trafficMiniChart.data.datasets[0].data.push(deltaBenign);    // Benign (green)
+            trafficMiniChart.data.datasets[1].data.push(deltaMalicious); // Malicious (red)
+            trafficMiniChart.data.datasets[2].data.push(deltaOutlier);   // Outlier (yellow)
             
             if (trafficMiniChart.data.labels.length > CONFIG.maxDataPoints) {
                 trafficMiniChart.data.labels.shift();
                 trafficMiniChart.data.datasets[0].data.shift();
+                trafficMiniChart.data.datasets[1].data.shift();
+                trafficMiniChart.data.datasets[2].data.shift();
             }
             trafficMiniChart.update('none');
         }
@@ -601,6 +858,11 @@ function startDemoMode() {
 document.addEventListener('DOMContentLoaded', () => {
     console.log('🚀 Initializing NIDS Dashboard...');
     
+    // Initialize alert systems
+    AudioAlert.init();
+    ToastManager.init();
+    ScreenFlash.init();
+    
     // Initialize charts
     initCharts();
     
@@ -614,15 +876,28 @@ document.addEventListener('DOMContentLoaded', () => {
     checkSystemStatus();
     setInterval(checkSystemStatus, 30000);
     
+    // Alert sound toggle listener
+    const soundToggle = document.getElementById('alert-sound-toggle');
+    if (soundToggle) {
+        soundToggle.addEventListener('change', (e) => {
+            AudioAlert.toggle(e.target.checked);
+            console.log(`🔊 Sound alerts ${e.target.checked ? 'enabled' : 'disabled'}`);
+        });
+    }
+    
     // Uncomment for demo mode
     // startDemoMode();
     
     console.log('✅ Dashboard ready');
+    console.log('🔔 Click anywhere to enable sound alerts');
 });
 
 // Export for console access
 window.nidsDashboard = {
     state,
     startDemoMode,
-    socket
+    socket,
+    AudioAlert,
+    ToastManager,
+    ScreenFlash
 };

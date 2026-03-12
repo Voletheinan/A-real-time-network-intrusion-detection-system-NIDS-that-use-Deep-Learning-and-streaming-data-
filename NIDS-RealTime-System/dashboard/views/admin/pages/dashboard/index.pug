@@ -5,6 +5,12 @@ block main
     +showAlertSuccess(5000)
     +showAlertError(5000)
     
+    //- Alert Toast Container
+    #toast-container
+
+    //- Full Screen Alert Flash
+    #screen-flash
+
     .nids-dashboard
         //- Header
         .dashboard-header
@@ -13,6 +19,12 @@ block main
                     i.bi.bi-shield-fill-check.me-2
                     | Network Intrusion Detection System
                 .d-flex.align-items-center.gap-3
+                    //- Alert Sound Toggle
+                    .alert-toggle
+                        input#alert-sound-toggle(type="checkbox" checked)
+                        label.toggle-label(for="alert-sound-toggle")
+                            i.bi.bi-volume-up-fill.me-1
+                            span Sound Alert
                     #connection-status.status-badge.status-offline
                         i.bi.bi-circle-fill.me-1
                         span Connecting...
@@ -46,7 +58,7 @@ block main
                                             small.kpi-unit  msg/s
                                         .kpi-label Throughput
                             .col-md-7
-                                .chart-title Traffic Over Time
+                                .chart-title Events Over Time (Real-time)
                                 .chart-container-sm
                                     canvas#traffic-mini-chart
 
