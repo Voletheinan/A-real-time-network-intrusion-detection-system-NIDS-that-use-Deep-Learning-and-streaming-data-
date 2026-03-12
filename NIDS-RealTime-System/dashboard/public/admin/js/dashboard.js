@@ -1,5 +1,6 @@
 /**
  * NIDS Dashboard Real-time JavaScript
+ * Dark Mode - Figma Design Implementation
  * Handles Socket.IO connections, Chart.js charts, and real-time updates
  */
 
@@ -8,18 +9,20 @@
 // ============================================================
 const CONFIG = {
     socketUrl: window.location.origin,
-    maxDataPoints: 60,         // Max points in line chart
-    maxAlerts: 50,              // Max alerts in table
-    updateInterval: 1000,       // Stats update interval (ms)
+    maxDataPoints: 60,
+    maxLogs: 50,
+    updateInterval: 1000,
     chartColors: {
-        benign: 'rgba(40, 167, 69, 1)',
-        benignBg: 'rgba(40, 167, 69, 0.2)',
-        malicious: 'rgba(220, 53, 69, 1)',
-        maliciousBg: 'rgba(220, 53, 69, 0.2)',
-        outlier: 'rgba(255, 193, 7, 1)',
-        outlierBg: 'rgba(255, 193, 7, 0.2)',
-        total: 'rgba(0, 123, 255, 1)',
-        totalBg: 'rgba(0, 123, 255, 0.2)'
+        benign: 'rgba(63, 185, 80, 1)',
+        benignBg: 'rgba(63, 185, 80, 0.15)',
+        malicious: 'rgba(248, 81, 73, 1)',
+        maliciousBg: 'rgba(248, 81, 73, 0.15)',
+        outlier: 'rgba(210, 153, 34, 1)',
+        outlierBg: 'rgba(210, 153, 34, 0.15)',
+        total: 'rgba(88, 166, 255, 1)',
+        totalBg: 'rgba(88, 166, 255, 0.15)',
+        grid: 'rgba(48, 54, 61, 0.8)',
+        text: '#8b949e'
     }
 };
 
@@ -39,10 +42,10 @@ const state = {
         wrong: 0,
         totalConfidence: 0
     },
-    trafficHistory: [],
-    alerts: [],
+    logs: [],
     messageRate: 0,
-    lastMessageTime: Date.now()
+    lastMessageTime: Date.now(),
+    latency: 0
 };
 
 // ============================================================
@@ -59,6 +62,7 @@ const elements = {
     alertCount: document.getElementById('alert-count'),
     outlierCount: document.getElementById('outlier-count'),
     outlierPercent: document.getElementById('outlier-percent'),
+    systemLatency: document.getElementById('system-latency'),
     alertsTable: document.getElementById('alerts-table'),
     newAlertsBadge: document.getElementById('new-alerts-badge'),
     kafkaStatus: document.getElementById('kafka-status'),
@@ -68,16 +72,21 @@ const elements = {
     accuracyRate: document.getElementById('accuracy-rate'),
     throughputRate: document.getElementById('throughput-rate'),
     sessionDuration: document.getElementById('session-duration'),
-    avgConfidence: document.getElementById('avg-confidence')
+    avgConfidence: document.getElementById('avg-confidence'),
+    totalPredictions: document.getElementById('total-predictions')
 };
 
 // ============================================================
-// Charts
+// Charts (Dark Theme)
 // ============================================================
 let trafficChart = null;
 let classificationChart = null;
 
 function initCharts() {
+    // Set Chart.js defaults for dark theme
+    Chart.defaults.color = CONFIG.chartColors.text;
+    Chart.defaults.borderColor = CONFIG.chartColors.grid;
+
     // Traffic Line Chart
     const trafficCtx = document.getElementById('traffic-chart').getContext('2d');
     trafficChart = new Chart(trafficCtx, {
@@ -91,7 +100,10 @@ function initCharts() {
                     borderColor: CONFIG.chartColors.total,
                     backgroundColor: CONFIG.chartColors.totalBg,
                     fill: false,
-                    tension: 0.4
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
                 },
                 {
                     label: 'Benign',
@@ -99,7 +111,10 @@ function initCharts() {
                     borderColor: CONFIG.chartColors.benign,
                     backgroundColor: CONFIG.chartColors.benignBg,
                     fill: true,
-                    tension: 0.4
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
                 },
                 {
                     label: 'Malicious',
@@ -107,7 +122,10 @@ function initCharts() {
                     borderColor: CONFIG.chartColors.malicious,
                     backgroundColor: CONFIG.chartColors.maliciousBg,
                     fill: true,
-                    tension: 0.4
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
                 },
                 {
                     label: 'Outlier',
@@ -115,7 +133,10 @@ function initCharts() {
                     borderColor: CONFIG.chartColors.outlier,
                     backgroundColor: CONFIG.chartColors.outlierBg,
                     fill: true,
-                    tension: 0.4
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
                 }
             ]
         },
@@ -128,22 +149,42 @@ function initCharts() {
             },
             plugins: {
                 legend: {
-                    position: 'top'
+                    position: 'top',
+                    labels: {
+                        color: CONFIG.chartColors.text,
+                        usePointStyle: true,
+                        padding: 20
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#161b22',
+                    borderColor: '#30363d',
+                    borderWidth: 1,
+                    titleColor: '#e6edf3',
+                    bodyColor: '#8b949e',
+                    cornerRadius: 8,
+                    padding: 12
                 }
             },
             scales: {
                 x: {
-                    display: true,
-                    title: {
-                        display: false
-                    }
+                    grid: {
+                        color: CONFIG.chartColors.grid,
+                        drawBorder: false
+                    },
+                    ticks: { color: CONFIG.chartColors.text }
                 },
                 y: {
-                    display: true,
                     beginAtZero: true,
+                    grid: {
+                        color: CONFIG.chartColors.grid,
+                        drawBorder: false
+                    },
+                    ticks: { color: CONFIG.chartColors.text },
                     title: {
                         display: true,
-                        text: 'Messages'
+                        text: 'Messages',
+                        color: CONFIG.chartColors.text
                     }
                 }
             }
@@ -163,15 +204,31 @@ function initCharts() {
                     CONFIG.chartColors.malicious,
                     CONFIG.chartColors.outlier
                 ],
-                borderWidth: 0
+                borderWidth: 0,
+                hoverOffset: 8
             }]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            cutout: '65%',
             plugins: {
                 legend: {
-                    position: 'bottom'
+                    position: 'bottom',
+                    labels: {
+                        color: CONFIG.chartColors.text,
+                        usePointStyle: true,
+                        padding: 16
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#161b22',
+                    borderColor: '#30363d',
+                    borderWidth: 1,
+                    titleColor: '#e6edf3',
+                    bodyColor: '#8b949e',
+                    cornerRadius: 8,
+                    padding: 12
                 }
             }
         }
@@ -191,14 +248,14 @@ function initSocket() {
     });
 
     socket.on('connect', () => {
-        console.log('✅ Connected to server');
+        console.log('Connected to server');
         state.connected = true;
         updateConnectionStatus(true);
         updateSystemStatus('consumer', true);
     });
 
     socket.on('disconnect', () => {
-        console.log('❌ Disconnected from server');
+        console.log('Disconnected from server');
         state.connected = false;
         updateConnectionStatus(false);
         updateSystemStatus('consumer', false);
@@ -209,12 +266,10 @@ function initSocket() {
         updateConnectionStatus(false);
     });
 
-    // Receive prediction results
     socket.on('prediction', (data) => {
         handlePrediction(data);
     });
 
-    // Receive system status updates
     socket.on('system-status', (data) => {
         if (data.kafka !== undefined) updateSystemStatus('kafka', data.kafka);
         if (data.model !== undefined) updateSystemStatus('model', data.model);
@@ -222,7 +277,6 @@ function initSocket() {
         if (data.consumer !== undefined) updateSystemStatus('consumer', data.consumer);
     });
 
-    // Receive batch stats update
     socket.on('stats-update', (data) => {
         if (data.stats) {
             Object.assign(state.stats, data.stats);
@@ -236,9 +290,9 @@ function initSocket() {
 // ============================================================
 function handlePrediction(data) {
     const now = Date.now();
+    state.latency = now - state.lastMessageTime;
     state.lastMessageTime = now;
     
-    // Update stats
     state.stats.total++;
     
     const prediction = data.prediction || data.class_name || 'unknown';
@@ -247,12 +301,10 @@ function handlePrediction(data) {
     } else if (prediction === 'malicious') {
         state.stats.malicious++;
         state.stats.alerts++;
-        addAlert(data);
     } else if (prediction === 'outlier') {
         state.stats.outlier++;
     }
     
-    // Track accuracy if ground truth provided
     if (data.truth !== undefined) {
         if (data.prediction === data.truth || data.class_name === data.truth) {
             state.stats.correct++;
@@ -261,32 +313,33 @@ function handlePrediction(data) {
         }
     }
     
-    // Track confidence
     if (data.confidence) {
         state.stats.totalConfidence += parseFloat(data.confidence);
     }
     
-    // Update displays
+    // Add to Live Logs (all traffic, not just alerts)
+    addLog(data, prediction);
+    
     updateStatsDisplay();
     updateLastUpdate();
 }
 
-function addAlert(data) {
-    const alert = {
+function addLog(data, prediction) {
+    const log = {
         timestamp: new Date().toLocaleTimeString('vi-VN'),
-        type: data.prediction || data.class_name || 'malicious',
         srcIp: data.src_ip || data.source_ip || 'N/A',
         destIp: data.dest_ip || data.destination_ip || 'N/A',
-        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(1) : '0',
-        raw: data
+        protocol: data.protocol || 'TCP',
+        label: prediction,
+        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(1) : '0'
     };
     
-    state.alerts.unshift(alert);
-    if (state.alerts.length > CONFIG.maxAlerts) {
-        state.alerts.pop();
+    state.logs.unshift(log);
+    if (state.logs.length > CONFIG.maxLogs) {
+        state.logs.pop();
     }
     
-    updateAlertsTable();
+    updateLogsTable();
 }
 
 // ============================================================
@@ -295,10 +348,10 @@ function addAlert(data) {
 function updateConnectionStatus(connected) {
     const el = elements.connectionStatus;
     if (connected) {
-        el.className = 'badge bg-success';
+        el.className = 'badge bg-success px-3 py-2';
         el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Đã kết nối</span>';
     } else {
-        el.className = 'badge bg-danger';
+        el.className = 'badge bg-danger px-3 py-2';
         el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Mất kết nối</span>';
     }
 }
@@ -319,37 +372,42 @@ function updateSystemStatus(system, online) {
 }
 
 function updateLastUpdate() {
-    elements.lastUpdate.textContent = new Date().toLocaleTimeString('vi-VN');
+    if (elements.lastUpdate) {
+        elements.lastUpdate.textContent = new Date().toLocaleTimeString('vi-VN');
+    }
 }
 
 function updateStatsDisplay() {
     const { total, benign, malicious, outlier, alerts, correct, wrong, totalConfidence } = state.stats;
     
-    // Update counters with animation
     animateValue(elements.totalTraffic, total);
     animateValue(elements.benignCount, benign);
     animateValue(elements.maliciousCount, malicious);
     animateValue(elements.outlierCount, outlier);
     animateValue(elements.alertCount, alerts);
     
-    // Update percentages
-    if (total > 0) {
-        elements.benignPercent.textContent = ((benign / total) * 100).toFixed(1) + '%';
-        elements.outlierPercent.textContent = ((outlier / total) * 100).toFixed(1) + '%';
+    if (elements.systemLatency) {
+        elements.systemLatency.textContent = state.latency > 0 ? Math.min(state.latency, 999) : 0;
     }
     
-    // Update accuracy
+    if (total > 0) {
+        if (elements.benignPercent) elements.benignPercent.textContent = ((benign / total) * 100).toFixed(1) + '%';
+        if (elements.outlierPercent) elements.outlierPercent.textContent = ((outlier / total) * 100).toFixed(1) + '%';
+    }
+    
     const totalPredictions = correct + wrong;
-    if (totalPredictions > 0) {
+    if (totalPredictions > 0 && elements.accuracyRate) {
         elements.accuracyRate.textContent = ((correct / totalPredictions) * 100).toFixed(1) + '%';
     }
     
-    // Update average confidence
-    if (total > 0) {
+    if (total > 0 && elements.avgConfidence) {
         elements.avgConfidence.textContent = ((totalConfidence / total) * 100).toFixed(1) + '%';
     }
     
-    // Update classification chart
+    if (elements.totalPredictions) {
+        elements.totalPredictions.textContent = total.toLocaleString();
+    }
+    
     if (classificationChart) {
         classificationChart.data.datasets[0].data = [benign, malicious, outlier];
         classificationChart.update('none');
@@ -357,6 +415,7 @@ function updateStatsDisplay() {
 }
 
 function animateValue(element, value) {
+    if (!element) return;
     const current = parseInt(element.textContent) || 0;
     if (current !== value) {
         element.textContent = value.toLocaleString();
@@ -365,54 +424,55 @@ function animateValue(element, value) {
     }
 }
 
-function updateAlertsTable() {
+// Live Logs Table (Figma: all traffic, Malicious rows in red)
+function updateLogsTable() {
     const tbody = elements.alertsTable;
+    if (!tbody) return;
     
-    if (state.alerts.length === 0) {
+    if (state.logs.length === 0) {
         tbody.innerHTML = `
-            <tr class="text-center text-muted">
+            <tr class="text-center text-secondary">
                 <td colspan="6">
                     <i class="bi bi-inbox fs-4 d-block mb-2"></i>
-                    Chưa có cảnh báo
+                    Đang chờ dữ liệu...
                 </td>
             </tr>
         `;
         return;
     }
     
-    tbody.innerHTML = state.alerts.slice(0, 20).map(alert => `
-        <tr class="alert-row">
-            <td><small>${alert.timestamp}</small></td>
-            <td>
-                <span class="badge bg-${alert.type === 'malicious' ? 'danger' : 'warning'}">
-                    ${alert.type === 'malicious' ? '🔴 Malicious' : '🟡 Outlier'}
-                </span>
-            </td>
-            <td><code>${alert.srcIp}</code></td>
-            <td><code>${alert.destIp}</code></td>
-            <td>
-                <div class="progress" style="height: 20px;">
-                    <div class="progress-bar bg-${alert.confidence > 70 ? 'danger' : 'warning'}" 
-                         style="width: ${alert.confidence}%">
-                        ${alert.confidence}%
+    tbody.innerHTML = state.logs.slice(0, 20).map(log => {
+        const rowClass = log.label === 'malicious' ? 'row-malicious' : 
+                         log.label === 'outlier' ? 'row-outlier' : '';
+        const labelClass = log.label === 'malicious' ? 'label-malicious' : 
+                           log.label === 'outlier' ? 'label-outlier' : 'label-benign';
+        const labelText = log.label === 'malicious' ? 'Malicious' : 
+                          log.label === 'outlier' ? 'Outlier' : 'Benign';
+        const confColor = parseFloat(log.confidence) > 70 ? 
+                          (log.label === 'malicious' ? '#f85149' : '#3fb950') : '#d29922';
+        
+        return `
+            <tr class="alert-row ${rowClass}">
+                <td><small class="font-monospace text-secondary">${log.timestamp}</small></td>
+                <td><span class="font-monospace small">${log.srcIp}</span></td>
+                <td><span class="font-monospace small">${log.destIp}</span></td>
+                <td><span class="badge badge-protocol">${log.protocol}</span></td>
+                <td><span class="badge ${labelClass}">${labelText}</span></td>
+                <td>
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="confidence-bar flex-grow-1">
+                            <div class="confidence-bar-fill" style="width: ${log.confidence}%; background: ${confColor}"></div>
+                        </div>
+                        <small class="font-monospace" style="color: ${confColor}">${log.confidence}%</small>
                     </div>
-                </div>
-            </td>
-            <td>
-                <button class="btn btn-sm btn-outline-primary" onclick='showAlertDetails(${JSON.stringify(alert.raw).replace(/'/g, "&#39;")})'>
-                    <i class="bi bi-eye"></i>
-                </button>
-            </td>
-        </tr>
-    `).join('');
+                </td>
+            </tr>
+        `;
+    }).join('');
     
-    // Update badge
-    elements.newAlertsBadge.textContent = `${state.alerts.length} mới`;
-}
-
-function showAlertDetails(data) {
-    console.log('Alert details:', data);
-    alert(JSON.stringify(data, null, 2));
+    if (elements.newAlertsBadge) {
+        elements.newAlertsBadge.textContent = `${state.stats.alerts} mới`;
+    }
 }
 
 // ============================================================
@@ -429,24 +489,23 @@ function startChartUpdates() {
             second: '2-digit' 
         });
         
-        // Calculate delta since last update
         const deltaTotal = state.stats.total - lastChartUpdate.total;
         const deltaBenign = state.stats.benign - lastChartUpdate.benign;
         const deltaMalicious = state.stats.malicious - lastChartUpdate.malicious;
         const deltaOutlier = state.stats.outlier - lastChartUpdate.outlier;
         
-        // Update traffic rate
         state.messageRate = deltaTotal;
-        elements.trafficRate.textContent = `${deltaTotal} msg/s`;
-        elements.throughputRate.textContent = deltaTotal;
+        if (elements.trafficRate) elements.trafficRate.textContent = `${deltaTotal} msg/s`;
+        if (elements.throughputRate) elements.throughputRate.textContent = deltaTotal;
         
-        // Update session duration
+        // Session duration
         const elapsed = Math.floor((Date.now() - state.startTime) / 1000);
         const minutes = Math.floor(elapsed / 60);
         const seconds = elapsed % 60;
-        elements.sessionDuration.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+        if (elements.sessionDuration) {
+            elements.sessionDuration.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+        }
         
-        // Add data point to chart
         if (trafficChart) {
             trafficChart.data.labels.push(now);
             trafficChart.data.datasets[0].data.push(deltaTotal);
@@ -454,7 +513,6 @@ function startChartUpdates() {
             trafficChart.data.datasets[2].data.push(deltaMalicious);
             trafficChart.data.datasets[3].data.push(deltaOutlier);
             
-            // Keep max data points
             if (trafficChart.data.labels.length > CONFIG.maxDataPoints) {
                 trafficChart.data.labels.shift();
                 trafficChart.data.datasets.forEach(ds => ds.data.shift());
@@ -463,7 +521,6 @@ function startChartUpdates() {
             trafficChart.update('none');
         }
         
-        // Save last values
         lastChartUpdate = { ...state.stats };
         
     }, 1000);
@@ -512,22 +569,21 @@ function initRangeButtons() {
 }
 
 // ============================================================
-// Demo Mode (for testing without backend)
+// Demo Mode
 // ============================================================
 function startDemoMode() {
-    console.log('🎮 Starting demo mode...');
+    console.log('Starting demo mode...');
     
-    // Simulate system status
     updateSystemStatus('kafka', true);
     updateSystemStatus('model', true);
     updateSystemStatus('mongodb', true);
     updateSystemStatus('consumer', true);
     updateConnectionStatus(true);
     
-    // Simulate traffic
     setInterval(() => {
         const types = ['benign', 'benign', 'benign', 'malicious', 'outlier'];
         const type = types[Math.floor(Math.random() * types.length)];
+        const protocols = ['TCP', 'UDP', 'ICMP'];
         
         handlePrediction({
             prediction: type,
@@ -535,40 +591,31 @@ function startDemoMode() {
             confidence: (0.7 + Math.random() * 0.3).toFixed(2),
             src_ip: `192.168.1.${Math.floor(Math.random() * 255)}`,
             dest_ip: `10.0.0.${Math.floor(Math.random() * 255)}`,
+            protocol: protocols[Math.floor(Math.random() * protocols.length)],
             truth: type
         });
-    }, 200); // 5 msg/s
+    }, 200);
 }
 
 // ============================================================
 // Initialize
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('🚀 NIDS Dashboard initializing...');
+    console.log('NIDS Dashboard initializing...');
     
-    // Initialize charts
     initCharts();
-    
-    // Initialize Socket.IO
     initSocket();
-    
-    // Start chart updates
     startChartUpdates();
-    
-    // Initialize range buttons
     initRangeButtons();
-    
-    // Check system status
     checkSystemStatus();
     setInterval(checkSystemStatus, 30000);
     
-    // Uncomment for demo mode (testing without backend)
-    // startDemoMode();
+    // Demo mode - giả lập dữ liệu traffic real-time
+    startDemoMode();
     
-    console.log('✅ Dashboard ready');
+    console.log('Dashboard ready');
 });
 
-// Export for console access
 window.nidsDashboard = {
     state,
     startDemoMode,

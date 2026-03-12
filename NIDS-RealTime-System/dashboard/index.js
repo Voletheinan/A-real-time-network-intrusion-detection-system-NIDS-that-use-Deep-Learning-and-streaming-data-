@@ -167,6 +167,36 @@ app.post('/api/stats/reset', (req, res) => {
     res.json({ success: true });
 });
 
+// Attack Simulation - inject fake attack traffic
+app.post('/api/attack-simulation', (req, res) => {
+    const { source_ip, source_port, dest_ip, dest_port, protocol, entropy, attack_type } = req.body;
+    
+    const numPackets = Math.floor(Math.random() * 5) + 3;
+    
+    for (let i = 0; i < numPackets; i++) {
+        const confidence = (0.75 + Math.random() * 0.25).toFixed(2);
+        const prediction = {
+            prediction: 'malicious',
+            class_name: 'malicious',
+            confidence: confidence,
+            src_ip: source_ip || '10.0.0.1',
+            dest_ip: dest_ip || '192.168.1.1',
+            protocol: protocol || 'TCP',
+            attack_type: attack_type,
+            entropy: entropy,
+            simulated: true
+        };
+        
+        dashboardState.stats.total++;
+        dashboardState.stats.malicious++;
+        dashboardState.stats.alerts++;
+        
+        io.emit('prediction', prediction);
+    }
+    
+    res.json({ success: true, packets_injected: numPackets });
+});
+
 // ============================================================
 // Routes
 // ============================================================

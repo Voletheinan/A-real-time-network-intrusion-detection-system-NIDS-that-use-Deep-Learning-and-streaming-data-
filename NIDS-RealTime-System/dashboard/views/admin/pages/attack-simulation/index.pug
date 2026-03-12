@@ -1,0 +1,138 @@
+extends ../../layouts/default.pug
+
+block main
+    .p-4
+        //- Header
+        .text-center.mb-5
+            .d-flex.justify-content-center.mb-3
+                .attack-header-icon
+                    i.bi.bi-exclamation-triangle
+            h2.fw-bold
+                span.text-warning NIDS Attack Injection Tool
+            p.text-secondary Công cụ giả lập tấn công mạng cho hệ thống phát hiện xâm nhập
+
+        .row.g-4.justify-content-center
+            //- Main Attack Configuration Form
+            .col-xl-7.col-lg-8
+                .card.attack-form-card
+                    .card-header.bg-transparent.border-secondary
+                        h5.mb-0.text-light
+                            i.bi.bi-lightning-charge.me-2.text-warning
+                            | Attack Configuration
+                        small.text-secondary Cấu hình các tham số cho cuộc tấn công giả lập
+                    .card-body.p-4
+
+                        //- Source IP & Port
+                        .row.g-3.mb-4
+                            .col-md-6
+                                label.form-label.text-secondary.small Source IP
+                                input#source-ip.form-control.form-control-dark(
+                                    type="text"
+                                    placeholder="10.0.0.45"
+                                    value="10.0.0.45"
+                                )
+                            .col-md-6
+                                label.form-label.text-secondary.small Source Port
+                                input#source-port.form-control.form-control-dark(
+                                    type="text"
+                                    placeholder="8080"
+                                    value="8080"
+                                )
+
+                        //- Destination IP & Port
+                        .row.g-3.mb-4
+                            .col-md-6
+                                label.form-label.text-secondary.small Destination IP
+                                input#dest-ip.form-control.form-control-dark(
+                                    type="text"
+                                    placeholder="192.168.1.100"
+                                    value="192.168.1.100"
+                                )
+                            .col-md-6
+                                label.form-label.text-secondary.small Destination Port
+                                input#dest-port.form-control.form-control-dark(
+                                    type="text"
+                                    placeholder="443"
+                                    value="443"
+                                )
+
+                        //- Protocol
+                        .mb-4
+                            label.form-label.text-secondary.small Protocol
+                            select#protocol.form-select.form-select-dark
+                                option(value="TCP" selected) TCP
+                                option(value="UDP") UDP
+                                option(value="ICMP") ICMP
+
+                        //- Payload/Entropy Level Slider
+                        .mb-4
+                            .d-flex.justify-content-between.align-items-center.mb-2
+                                label.form-label.text-secondary.small.mb-0 Payload / Entropy Level
+                                span.badge.bg-warning.text-dark#entropy-value 65%
+                            input#entropy-slider.entropy-slider(
+                                type="range"
+                                min="0"
+                                max="100"
+                                value="65"
+                            )
+                            small.text-secondary Mức độ hỗn loạn của dữ liệu (giả lập chỉ số Entropy trong LUFlow)
+
+                        //- Attack Type
+                        .mb-4
+                            label.form-label.text-secondary.small Attack Type
+                            select#attack-type.form-select.form-select-dark
+                                option(value="ddos") DDoS Attack - Distributed Denial of Service
+                                option(value="bruteforce") Brute Force - Password cracking attempt
+                                option(value="portscan") Port Scan - Network reconnaissance
+                                option(value="sqlinjection") SQL Injection - Database attack
+                                option(value="mitm") Man-in-the-Middle - Traffic interception
+                                option(value="overflow") Buffer Overflow - Memory corruption
+
+                        //- Execute Button
+                        button#btn-execute.btn.btn-execute.w-100(type="button")
+                            i.bi.bi-exclamation-triangle.me-2
+                            | Execute Attack
+
+            //- Right Side Panel
+            .col-xl-4.col-lg-4
+                //- Current Configuration Card
+                .card.bg-dark.border.border-secondary.mb-4
+                    .card-header.bg-transparent.border-secondary
+                        h6.mb-0.text-light.small Current Configuration
+                    .card-body
+                        .mb-3
+                            small.text-secondary Target
+                            p.font-monospace.small.mb-0.text-light#config-target 192.168.1.100:443
+                        .mb-3
+                            small.text-secondary Attack Type
+                            div
+                                span.badge.bg-danger#config-attack-type DDoS Attack
+                        .mb-3
+                            small.text-secondary Protocol
+                            div
+                                span.badge.badge-protocol#config-protocol TCP
+                        .mb-0
+                            small.text-secondary Entropy
+                            .mt-1
+                                .confidence-bar
+                                    .confidence-bar-fill.bg-warning#config-entropy-bar(style="width: 65%")
+
+                //- Execution History
+                .card.bg-dark.border.border-secondary.mb-4
+                    .card-header.bg-transparent.border-secondary
+                        h6.mb-0.text-light.small Execution History
+                        small.text-secondary Recent attack simulations
+                    .card-body#execution-history
+                        p.text-secondary.text-center.small.py-3 No attacks executed yet
+
+                //- Warning Notice
+                .card.warning-card
+                    .card-body.p-3
+                        .d-flex.gap-3
+                            i.bi.bi-exclamation-triangle.text-warning.fs-5.flex-shrink-0
+                            div
+                                p.small.fw-semibold.text-warning.mb-1 Chú ý
+                                p.small.text-secondary.mb-0 Công cụ này chỉ dành cho mục đích thử nghiệm trong môi trường an toàn. Không sử dụng trên hệ thống thật.
+
+    script(src="https://cdn.jsdelivr.net/npm/socket.io-client@4.7.2/dist/socket.io.min.js")
+    script(src="/admin/js/attack-simulation.js")
