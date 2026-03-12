@@ -9,13 +9,23 @@ Real-time network traffic streaming with AI-based intrusion detection using Apac
 │   CSV Data      │     │  Kafka Broker   │     │  AI Consumer    │
 │  (Producer)     │────▶│  (Topic)        │────▶│  (Prediction)   │
 └─────────────────┘     └─────────────────┘     └─────────────────┘
-        │                                               │
-        │                                               ▼
-┌─────────────────┐                           ┌─────────────────┐
-│   Simulator     │────────────────────────▶  │   Dashboard     │
-│  (Synthetic)    │                           │   (Real-time)   │
-└─────────────────┘                           └─────────────────┘
+        │                       │                       │
+        │                       ▼                       ▼
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│   Simulator     │     │  Dead Letter    │     │   Dashboard     │
+│  (Synthetic)    │     │  Queue (DLQ)    │     │   (Real-time)   │
+└─────────────────┘     └─────────────────┘     └─────────────────┘
 ```
+
+## Key Features
+
+- ✅ **Schema Validation** - Validates all incoming messages
+- ✅ **Double-Scaling Prevention** - `_scaled` flag prevents scaling already-scaled data  
+- ✅ **Dead Letter Queue** - Failed messages sent to DLQ for analysis
+- ✅ **Manual Offset Commit** - Reliable message processing
+- ✅ **Latency Monitoring** - Real-time latency tracking (min/max/avg)
+- ✅ **Retry Mechanism** - Automatic reconnection with backoff
+- ✅ **Batch Sending** - Improved producer throughput
 
 ## Components
 
@@ -37,6 +47,10 @@ python -m streaming.producer.csv_producer \
 --duration    Duration in seconds (default: unlimited)
 --shuffle     Shuffle data before streaming
 --loop        Loop through data infinitely
+--scaled      Force _scaled=True (data is pre-scaled)
+--raw         Force _scaled=False (data is raw/unscaled)
+--linger-ms   Time to wait before sending batch (default: 5ms)
+--batch-size  Maximum batch size in bytes (default: 16KB)
 ```
 
 ### 2. Consumer (Kafka → AI Model)
@@ -55,7 +69,9 @@ python -m streaming.consumer.ai_consumer \
 --model         Path to trained Keras model
 --scaler        Path to StandardScaler
 --max-messages  Maximum messages to process
+--dashboard     Dashboard URL (default: http://localhost:3000)
 --quiet         Suppress verbose output
+--no-dlq        Disable Dead Letter Queue
 ```
 
 ### 3. Simulator (Synthetic Data)
@@ -146,44 +162,66 @@ start_pipeline.bat
   "duration": 0.5,
   "_label": 0,
   "_label_name": "benign",
-  "_source": "csv"
+  "_source": "csv",
+  "_scaled": true
 }
 ```
 
 ### Consumer Output
 ```
-  🟢 [BENIGN    ] conf=0.95 | truth=benign ✓
-  🔴 [MALICIOUS ] conf=0.87 | truth=malicious ✓
-  🟡 [OUTLIER   ] conf=0.72 | truth=outlier ✓
+  🟢 [BENIGN    ] conf=0.95 latency=12.3ms | truth=benign ✓
+  🔴 [MALICIOUS ] conf=0.87 latency=11.8ms | truth=malicious ✓
+  🟡 [OUTLIER   ] conf=0.72 latency=13.1ms | truth=outlier ✓
   
-  ======================================
+  ======================================================================
     Consumer Statistics
-  ======================================
+  ======================================================================
     Duration:          60.1s
     Messages:          600
     Predictions:       600
     Throughput:        10.0 msg/s
-  --------------------------------------
+  ----------------------------------------------------------------------
+    📊 LATENCY METRICS
+    Avg Latency:       12.40ms
+    Min Latency:       8.20ms
+    Max Latency:       45.30ms
+  ----------------------------------------------------------------------
+    🎯 PREDICTIONS
     🟢 Benign:         480
     🔴 Malicious:      90
     🟡 Outlier:        30
-  --------------------------------------
+  ----------------------------------------------------------------------
+    📈 ACCURACY
     Accuracy:          89.50%
     Correct:           537
     Wrong:             63
+  ----------------------------------------------------------------------
+    ⚠️ ERROR HANDLING
+    Validation Errors: 2
+    Processing Errors: 0
+    Sent to DLQ:       2
     🚨 Alerts:         85
-  ======================================
+  ======================================================================
 ```
 
-## Features
+## Error Handling
 
-- ✅ **Real-time streaming** via Apache Kafka
-- ✅ **AI prediction** using CNN-LSTM model
-- ✅ **Accuracy tracking** against ground truth labels
-- ✅ **Alert generation** for malicious traffic
-- ✅ **Synthetic data** generation for testing
-- ✅ **Configurable rate** limiting
-- ✅ **Graceful shutdown** with statistics
+### Schema Validation
+Consumer validates all required fields:
+```python
+REQUIRED_FIELDS = [
+    'avg_ipt', 'bytes_in', 'bytes_out', 'dest_ip', 'dest_port',
+    'entropy', 'num_pkts_in', 'num_pkts_out', 'proto', 'src_ip',
+    'src_port', 'time_end', 'time_start', 'total_entropy', 'duration'
+]
+```
+
+### Dead Letter Queue
+Failed messages are sent to `nids-dead-letter-queue` topic with:
+- Original message
+- Error description
+- Error type (validation_error, processing_error, json_error)
+- Timestamp
 
 ## Kafka Topics
 
@@ -192,6 +230,7 @@ start_pipeline.bat
 | `network-traffic-raw` | Raw network traffic data |
 | `network-traffic-predictions` | Prediction results |
 | `network-alerts` | Intrusion alerts |
+| `nids-dead-letter-queue` | Failed messages |
 
 ## Configuration
 
