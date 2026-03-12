@@ -34,7 +34,7 @@ Tạo file `.env` (nếu chưa có):
 
 ```
 PORT=3000
-MONGODB_URI=mongodb://localhost:27017/mydatabase
+MONGODB_URI=mongodb://localhost:27018/mydatabase
 ```
 
 ### 4. Chạy dự án
