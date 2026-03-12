@@ -5,195 +5,216 @@ block main
     +showAlertSuccess(5000)
     +showAlertError(5000)
     
-    .container-fluid.p-4
-        //- Header Section
-        .d-flex.justify-content-between.align-items-center.mb-4
-            div
-                h2.mb-1
-                    i.bi.bi-shield-check.me-2
-                    | NIDS Real-Time Dashboard
-                p.text-muted.mb-0 Network Intrusion Detection System - Giám sát an ninh mạng thời gian thực
-            .d-flex.align-items-center.gap-3
-                //- Connection Status
-                #connection-status.badge.bg-secondary
-                    i.bi.bi-circle-fill.me-1
-                    span Đang kết nối...
-                //- Last Update
-                .text-muted
-                    small
+    .nids-dashboard
+        //- Header
+        .dashboard-header
+            .d-flex.justify-content-between.align-items-center
+                h4.mb-0
+                    i.bi.bi-shield-fill-check.me-2
+                    | Network Intrusion Detection System
+                .d-flex.align-items-center.gap-3
+                    #connection-status.status-badge.status-offline
+                        i.bi.bi-circle-fill.me-1
+                        span Connecting...
+                    .text-muted
                         i.bi.bi-clock.me-1
                         span#last-update --:--:--
 
-        //- Statistics Cards Row
-        .row.g-3.mb-4
-            .col-xl-3.col-md-6
-                .card.border-0.shadow-sm.h-100.card-stats.card-total
-                    .card-body
-                        .d-flex.justify-content-between.align-items-center
-                            div
-                                h6.card-subtitle.mb-2.opacity-75 Tổng Traffic
-                                h2.card-title.mb-0#total-traffic 0
-                            .icon-box
-                                i.bi.bi-activity.fs-1.opacity-50
-                        .mt-3
-                            small
-                                i.bi.bi-graph-up.me-1
-                                span#traffic-rate 0 msg/s
-            
-            .col-xl-3.col-md-6
-                .card.border-0.shadow-sm.h-100.card-stats.card-benign
-                    .card-body
-                        .d-flex.justify-content-between.align-items-center
-                            div
-                                h6.card-subtitle.mb-2.opacity-75 Benign (An toàn)
-                                h2.card-title.mb-0#benign-count 0
-                            .icon-box
-                                i.bi.bi-shield-check.fs-1.opacity-50
-                        .mt-3
-                            small
-                                span#benign-percent 0% 
-                                | của tổng traffic
-            
-            .col-xl-3.col-md-6
-                .card.border-0.shadow-sm.h-100.card-stats.card-malicious
-                    .card-body
-                        .d-flex.justify-content-between.align-items-center
-                            div
-                                h6.card-subtitle.mb-2.opacity-75 Malicious (Tấn công)
-                                h2.card-title.mb-0#malicious-count 0
-                            .icon-box
-                                i.bi.bi-exclamation-triangle.fs-1.opacity-50
-                        .mt-3
-                            small
-                                i.bi.bi-bell.me-1
-                                span#alert-count 0 
-                                | cảnh báo
-            
-            .col-xl-3.col-md-6
-                .card.border-0.shadow-sm.h-100.card-stats.card-outlier
-                    .card-body
-                        .d-flex.justify-content-between.align-items-center
-                            div
-                                h6.card-subtitle.mb-2.opacity-75 Outlier (Bất thường)
-                                h2.card-title.mb-0#outlier-count 0
-                            .icon-box
-                                i.bi.bi-question-circle.fs-1.opacity-50
-                        .mt-3
-                            small
-                                span#outlier-percent 0%
-                                |  của tổng traffic
+        //- Row 1: Traffic Overview & Detection Rate
+        .row.g-4.mb-4
+            //- Traffic Overview Panel
+            .col-lg-6
+                .panel
+                    .panel-header
+                        i.bi.bi-activity.me-2
+                        | Traffic Overview
+                    .panel-body
+                        .row
+                            .col-md-5
+                                .kpi-box
+                                    .kpi-icon
+                                        i.bi.bi-diagram-3
+                                    .kpi-content
+                                        .kpi-value#total-traffic 0
+                                        .kpi-label Total Packets
+                                .kpi-box.mt-3
+                                    .kpi-icon
+                                        i.bi.bi-speedometer2
+                                    .kpi-content
+                                        .kpi-value
+                                            span#traffic-rate 0
+                                            small.kpi-unit  msg/s
+                                        .kpi-label Throughput
+                            .col-md-7
+                                .chart-title Traffic Over Time
+                                .chart-container-sm
+                                    canvas#traffic-mini-chart
 
-        //- Charts Row
-        .row.g-3.mb-4
-            //- Real-time Line Chart
-            .col-xl-8
-                .card.border-0.shadow-sm.h-100
-                    .card-header.bg-white.border-0.d-flex.justify-content-between.align-items-center
-                        h5.mb-0
-                            i.bi.bi-graph-up.me-2.text-primary
-                            | Traffic Real-time
-                        .btn-group.btn-group-sm
-                            button.btn.btn-outline-primary.active(type="button" data-range="1m") 1 phút
-                            button.btn.btn-outline-primary(type="button" data-range="5m") 5 phút
-                            button.btn.btn-outline-primary(type="button" data-range="15m") 15 phút
-                    .card-body
-                        canvas#traffic-chart(height="300")
-            
-            //- Classification Pie Chart
-            .col-xl-4
-                .card.border-0.shadow-sm.h-100
-                    .card-header.bg-white.border-0
-                        h5.mb-0
-                            i.bi.bi-pie-chart.me-2.text-primary
-                            | Phân loại Traffic
-                    .card-body.d-flex.align-items-center.justify-content-center
-                        canvas#classification-chart(height="250")
+            //- Detection Rate Panel  
+            .col-lg-6
+                .panel
+                    .panel-header
+                        i.bi.bi-shield-exclamation.me-2
+                        | Detection Rate
+                    .panel-body
+                        .row
+                            .col-md-5
+                                .kpi-box
+                                    .kpi-icon.icon-danger
+                                        i.bi.bi-exclamation-triangle-fill
+                                    .kpi-content
+                                        .kpi-value.text-danger#malicious-count 0
+                                        .kpi-label Threats Detected
+                                .gauge-container.mt-3
+                                    canvas#threat-gauge
+                                    .gauge-value
+                                        span#threat-percent 0
+                                        | %
+                                    .gauge-label Threat Rate
+                            .col-md-7
+                                .chart-title Detection By Category
+                                .chart-container-sm
+                                    canvas#detection-bar-chart
 
-        //- Second Row: Recent Alerts & System Info
-        .row.g-3
-            //- Recent Alerts Table
-            .col-xl-8
-                .card.border-0.shadow-sm
-                    .card-header.bg-white.border-0.d-flex.justify-content-between.align-items-center
-                        h5.mb-0
-                            i.bi.bi-bell.me-2.text-danger
-                            | Cảnh báo gần đây
-                        span.badge.bg-danger#new-alerts-badge 0 mới
-                    .card-body.p-0
-                        .table-responsive
-                            table.table.table-hover.mb-0
-                                thead.table-light
-                                    tr
-                                        th(style="width: 120px") Thời gian
-                                        th(style="width: 100px") Loại
-                                        th Source IP
-                                        th Dest IP
-                                        th(style="width: 100px") Confidence
-                                        th(style="width: 80px") Chi tiết
-                                tbody#alerts-table
-                                    tr.text-center.text-muted
-                                        td(colspan="6")
-                                            i.bi.bi-inbox.fs-4.d-block.mb-2
-                                            | Chưa có cảnh báo
-            
-            //- System Status Panel
-            .col-xl-4
-                .card.border-0.shadow-sm.mb-3
-                    .card-header.bg-white.border-0
-                        h5.mb-0
-                            i.bi.bi-cpu.me-2.text-info
-                            | Trạng thái hệ thống
-                    .card-body
-                        //- Kafka Status
-                        .d-flex.justify-content-between.align-items-center.mb-3
-                            span
-                                i.bi.bi-broadcast.me-2
-                                | Kafka Broker
-                            span#kafka-status.badge.bg-secondary Checking...
-                        
-                        //- Model Status
-                        .d-flex.justify-content-between.align-items-center.mb-3
-                            span
-                                i.bi.bi-robot.me-2
-                                | AI Model
-                            span#model-status.badge.bg-secondary Checking...
-                        
-                        //- MongoDB Status
-                        .d-flex.justify-content-between.align-items-center.mb-3
-                            span
-                                i.bi.bi-database.me-2
-                                | MongoDB
-                            span#mongodb-status.badge.bg-secondary Checking...
-                        
-                        //- Consumer Status
-                        .d-flex.justify-content-between.align-items-center
-                            span
-                                i.bi.bi-lightning.me-2
-                                | Consumer
-                            span#consumer-status.badge.bg-secondary Checking...
-                
-                //- Quick Stats
-                .card.border-0.shadow-sm
-                    .card-header.bg-white.border-0
-                        h5.mb-0
-                            i.bi.bi-bar-chart.me-2.text-success
-                            | Thống kê nhanh
-                    .card-body
-                        .row.text-center
-                            .col-6.border-end
-                                h4.text-primary.mb-1#accuracy-rate 0%
-                                small.text-muted Accuracy
-                            .col-6
-                                h4.text-success.mb-1#throughput-rate 0
-                                small.text-muted msg/s
-                        hr
-                        .row.text-center
-                            .col-6.border-end
-                                h4.text-info.mb-1#session-duration 0:00
-                                small.text-muted Thời gian
-                            .col-6
-                                h4.text-warning.mb-1#avg-confidence 0%
-                                small.text-muted Avg Conf.
+        //- Row 2: Classification & Alerts
+        .row.g-4.mb-4
+            //- Classification Analysis
+            .col-lg-6
+                .panel
+                    .panel-header
+                        i.bi.bi-pie-chart-fill.me-2
+                        | Classification Analysis
+                    .panel-body
+                        .row
+                            .col-md-6
+                                .stat-item
+                                    .stat-icon.stat-benign
+                                        i.bi.bi-check-circle-fill
+                                    .stat-info
+                                        .stat-value#benign-count 0
+                                        .stat-label Benign
+                                    .stat-percent#benign-percent 0%
+                                .stat-item.mt-3
+                                    .stat-icon.stat-malicious
+                                        i.bi.bi-x-circle-fill
+                                    .stat-info
+                                        .stat-value#malicious-count-2 0
+                                        .stat-label Malicious
+                                    .stat-percent#malicious-percent 0%
+                                .stat-item.mt-3
+                                    .stat-icon.stat-outlier
+                                        i.bi.bi-question-circle-fill
+                                    .stat-info
+                                        .stat-value#outlier-count 0
+                                        .stat-label Outlier
+                                    .stat-percent#outlier-percent 0%
+                            .col-md-6
+                                .chart-container-md
+                                    canvas#classification-chart
+
+            //- Real-time Alerts
+            .col-lg-6
+                .panel
+                    .panel-header
+                        i.bi.bi-bell-fill.me-2
+                        | Real-time Alerts
+                        span.alert-badge#new-alerts-badge 0
+                    .panel-body.p-0
+                        .alerts-container
+                            #alerts-list
+                                .alert-empty
+                                    i.bi.bi-inbox
+                                    p No alerts yet
+
+        //- Row 3: Model Performance & System Status
+        .row.g-4
+            //- Model Performance
+            .col-lg-8
+                .panel
+                    .panel-header
+                        i.bi.bi-graph-up-arrow.me-2
+                        | Model Performance
+                    .panel-body
+                        .row
+                            .col-md-3
+                                .perf-metric
+                                    .perf-value#accuracy-rate 0%
+                                    .perf-label Accuracy
+                                    .perf-bar
+                                        .perf-fill#accuracy-bar(style="width: 0%")
+                            .col-md-3
+                                .perf-metric
+                                    .perf-value#avg-confidence 0%
+                                    .perf-label Avg Confidence
+                                    .perf-bar
+                                        .perf-fill.fill-warning#confidence-bar(style="width: 0%")
+                            .col-md-3
+                                .perf-metric
+                                    .perf-value#throughput-rate 0
+                                    .perf-label Msgs/sec
+                                    .perf-bar
+                                        .perf-fill.fill-success#throughput-bar(style="width: 0%")
+                            .col-md-3
+                                .perf-metric
+                                    .perf-value#session-duration 0:00
+                                    .perf-label Session Time
+                                    .perf-bar
+                                        .perf-fill.fill-info#session-bar(style="width: 100%")
+                        .mt-4
+                            .chart-title Accuracy Over Time
+                            .chart-container-lg
+                                canvas#accuracy-chart
+
+            //- System Status
+            .col-lg-4
+                .panel
+                    .panel-header
+                        i.bi.bi-cpu-fill.me-2
+                        | System Status
+                    .panel-body
+                        .system-item
+                            .system-icon
+                                i.bi.bi-broadcast
+                            .system-info
+                                .system-name Kafka Broker
+                                .system-desc Message Queue
+                            .system-status#kafka-status
+                                span.status-dot
+                                | Offline
+                        .system-item
+                            .system-icon
+                                i.bi.bi-robot
+                            .system-info
+                                .system-name AI Model
+                                .system-desc CNN-LSTM
+                            .system-status#model-status
+                                span.status-dot
+                                | Offline
+                        .system-item
+                            .system-icon
+                                i.bi.bi-database
+                            .system-info
+                                .system-name MongoDB
+                                .system-desc Data Storage
+                            .system-status#mongodb-status
+                                span.status-dot
+                                | Offline
+                        .system-item
+                            .system-icon
+                                i.bi.bi-lightning-charge
+                            .system-info
+                                .system-name Consumer
+                                .system-desc Stream Processor
+                            .system-status#consumer-status
+                                span.status-dot
+                                | Offline
+
+                        .alert-count-box.mt-4
+                            .alert-count-icon
+                                i.bi.bi-bell-fill
+                            .alert-count-info
+                                .alert-count-value#alert-count 0
+                                .alert-count-label Total Alerts
 
     //- Scripts
     script(src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js")

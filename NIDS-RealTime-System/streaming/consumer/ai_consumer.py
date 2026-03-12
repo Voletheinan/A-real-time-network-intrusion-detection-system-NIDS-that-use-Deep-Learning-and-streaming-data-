@@ -63,7 +63,8 @@ class AIModelConsumer:
                  group_id: str = 'nids-ai-consumer',
                  model_path: Optional[str] = None,
                  scaler_path: Optional[str] = None,
-                 dashboard_url: Optional[str] = 'http://localhost:3000'):
+                 dashboard_url: Optional[str] = 'http://localhost:3000',
+                 skip_scaling: bool = False):
         """
         Initialize AI Consumer
         
@@ -74,6 +75,7 @@ class AIModelConsumer:
             model_path: Path to trained Keras model
             scaler_path: Path to fitted StandardScaler
             dashboard_url: Dashboard URL for real-time updates
+            skip_scaling: Skip feature scaling (use if data is pre-scaled)
         """
         self.bootstrap_servers = bootstrap_servers
         self.topic = topic
@@ -81,6 +83,7 @@ class AIModelConsumer:
         self.model_path = model_path
         self.scaler_path = scaler_path
         self.dashboard_url = dashboard_url
+        self.skip_scaling = skip_scaling
         
         self.consumer = None
         self.producer = None  # For sending predictions/alerts
@@ -268,8 +271,8 @@ class AIModelConsumer:
         if self.model is None:
             return {'predicted_class': 0, 'class_name': 'unknown', 'confidence': 0.0}
         
-        # Scale features if scaler available
-        if self.scaler is not None:
+        # Scale features if scaler available and not skipping
+        if self.scaler is not None and not self.skip_scaling:
             try:
                 features = self.scaler.transform(features)
             except Exception as e:
@@ -582,6 +585,8 @@ Examples:
                         help='Dashboard URL for real-time updates')
     parser.add_argument('--quiet', action='store_true',
                         help='Suppress verbose output')
+    parser.add_argument('--skip-scaling', action='store_true',
+                        help='Skip feature scaling (use if data is pre-scaled)')
     
     args = parser.parse_args()
     
@@ -591,7 +596,8 @@ Examples:
         group_id=args.group,
         model_path=args.model,
         scaler_path=args.scaler,
-        dashboard_url=args.dashboard
+        dashboard_url=args.dashboard,
+        skip_scaling=args.skip_scaling
     ) as consumer:
         consumer.start(
             max_messages=args.max_messages,
