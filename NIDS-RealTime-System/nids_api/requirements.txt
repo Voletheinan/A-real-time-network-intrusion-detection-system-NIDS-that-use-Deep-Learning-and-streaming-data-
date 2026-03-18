@@ -1,0 +1,8 @@
+FastAPI
+uvicorn
+pydantic
+motor
+numpy
+scikit-learn
+python-dotenv
+loguru
