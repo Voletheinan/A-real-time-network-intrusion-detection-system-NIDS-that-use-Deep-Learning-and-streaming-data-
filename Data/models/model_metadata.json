@@ -13,8 +13,8 @@
     "dest_ip",
     "dest_port",
     "entropy",
-    "num_pkts_in",
     "num_pkts_out",
+    "num_pkts_in",
     "proto",
     "src_ip",
     "src_port",
@@ -23,6 +23,6 @@
     "total_entropy",
     "duration"
   ],
-  "test_accuracy": 0.773351788520813,
-  "test_loss": 0.40776097774505615
+  "test_accuracy": 0.7677876949310303,
+  "test_loss": 0.39948299527168274
 }
