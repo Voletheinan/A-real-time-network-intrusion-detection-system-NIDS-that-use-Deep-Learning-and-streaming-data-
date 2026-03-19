@@ -127,12 +127,16 @@ data/streaming/*.json
 !data/streaming/.gitkeep
 
 # Model files
-model/saved_model/*.h5
-model/saved_model/*.keras
-model/saved_model/*.joblib
-model/saved_model/*.pkl
-model/saved_model/*.json
-!model/saved_model/.gitkeep
+ml/model_store/*.h5
+ml/model_store/*.keras
+ml/model_store/*.joblib
+ml/model_store/*.pkl
+ml/model_store/*.json
+ml/model_store/candidates/*.h5
+ml/model_store/candidates/*.keras
+ml/model_store/candidates/*.joblib
+ml/model_store/candidates/*.pkl
+ml/model_store/candidates/*.json
 
 # Temporary files
 *.tmp

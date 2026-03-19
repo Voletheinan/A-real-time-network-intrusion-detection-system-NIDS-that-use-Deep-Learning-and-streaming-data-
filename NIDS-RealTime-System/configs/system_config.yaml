@@ -1,0 +1,101 @@
+system:
+  app_name: nids-realtime-event-driven
+  environment: local
+  log_level: INFO
+
+kafka:
+  bootstrap_servers:
+    - localhost:9092
+  raw_topic: network-traffic-raw
+  features_topic: network-traffic-features
+  predictions_topic: network-traffic-predictions
+  error_topic: network-traffic-errors
+  alerts_topic: network-traffic-alerts
+  retrain_topic: network-model-retrain
+  consumer_group_flink: nids-flink-group
+  consumer_group_decision: nids-decision-engine-group
+  producer_acks: all
+
+flink:
+  window_type: sliding
+  window_size_seconds: 30
+  slide_seconds: 10
+  checkpoint_interval_ms: 10000
+  watermark_lateness_seconds: 5
+  inference_timeout_seconds: 3
+
+inference_api:
+  base_url: http://localhost:8000
+  predict_endpoint: /predict
+  health_endpoint: /health
+
+decision_engine:
+  attack_threshold: 0.75
+  high_severity_threshold: 0.9
+
+mongodb:
+  uri: mongodb://admin:password@localhost:27018/nids?authSource=admin
+  database: nids
+  attacks_collection: detected_attacks
+  predictions_collection: predictions
+
+elasticsearch:
+  hosts:
+    - http://localhost:9200
+  index: nids-events
+
+data_lake:
+  base_path: ./data_lake
+  raw_parquet_path: ./data_lake/raw
+  attack_parquet_path: ./data_lake/attacks
+  feature_parquet_path: ./data_lake/features
+
+feature_store:
+  redis_url: redis://localhost:6379/0
+  online_ttl_seconds: 3600
+  offline_path: ./feature_store/offline/features.parquet
+
+training:
+  retrain_interval_minutes: 30
+  min_attack_samples: 200
+  validation_split: 0.2
+  random_seed: 42
+  epochs: 8
+  batch_size: 128
+
+spark:
+  app_name: nids-retrain-job
+  master: local[*]
+
+mlflow:
+  tracking_uri: http://localhost:5000
+  experiment_name: nids-continuous-learning
+  registered_model_name: nids-cnn-lstm
+
+model:
+  active_model_path: ./ml/model_store/active_model.keras
+  active_scaler_path: ./ml/model_store/active_scaler.joblib
+  active_metadata_path: ./ml/model_store/active_metadata.json
+  candidate_dir: ./ml/model_store/candidates
+  feature_schema: full
+  feature_schema_version: "1.0"
+  expected_num_features: 15
+  feature_columns:
+    - avg_ipt
+    - bytes_in
+    - bytes_out
+    - dest_ip
+    - dest_port
+    - entropy
+    - num_pkts_in
+    - num_pkts_out
+    - proto
+    - src_ip
+    - src_port
+    - time_end
+    - time_start
+    - total_entropy
+    - duration
+  attack_threshold: 0.75
+  high_severity_threshold: 0.9
+  store_normal_predictions: false

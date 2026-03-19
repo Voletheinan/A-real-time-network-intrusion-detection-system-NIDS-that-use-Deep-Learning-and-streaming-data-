@@ -1,0 +1,33 @@
+# Runtime dependencies used inside Docker services (pinned to reduce pip backtracking)
+
+# Deep Learning
+tensorflow==2.21.0
+keras==3.13.2
+
+# Data Processing
+pandas==2.2.3
+numpy==1.26.4
+scikit-learn==1.5.2
+joblib==1.4.2
+imbalanced-learn==0.12.4
+pyarrow==15.0.2
+
+# Streaming and Messaging
+kafka-python==2.0.2
+confluent-kafka==2.5.3
+pyspark==3.5.2
+
+# API and Utility
+fastapi==0.115.2
+uvicorn==0.30.6
+pydantic==2.9.2
+python-dotenv==1.0.1
+tqdm==4.66.5
+pyyaml==6.0.2
+requests==2.32.3
+
+# Data and Storage
+pymongo==4.8.0
+redis==5.0.8
+elasticsearch==8.15.1
+mlflow==3.10.1
