@@ -44,25 +44,16 @@ A **Real-Time Network Intrusion Detection System** using Deep Learning (CNN-LSTM
 ```
 NIDS-RealTime-System/
 │
-├── preprocessing/             # Data preprocessing modules
-│   ├── clean_data.py          # Data cleaning
-│   ├── encode_features.py     # Feature encoding
-│   ├── normalize.py           # Data normalization
-│   └── imbalance_handling.py  # Handle class imbalance
-│
-├── model/                     # ML Model modules
-│   ├── config.py              # Model configuration
-│   ├── train_model.py         # Training script
-│   ├── evaluate_model.py      # Evaluation metrics
-│   ├── predict.py             # Prediction module
-│   └── saved_model/           # Saved model files
+├── ml/                        # V2 ML modules
+│   ├── model/                 # CNN-LSTM architecture + feature definitions
+│   ├── training/              # Train/retrain with MLflow tracking
+│   ├── inference/             # Inference client utilities
+│   └── model_store/           # Active model + candidate artifacts
 │
 ├── streaming/                 # Kafka streaming
-│   ├── config.py              # Kafka configuration
-│   ├── main.py                # Pipeline orchestrator
-│   ├── producer/              # Kafka producer
-│   ├── consumer/              # Kafka consumer with ML
-│   └── simulator/             # Traffic simulator
+│   ├── __init__.py            # Package marker
+│   ├── flink_job.py           # Event-driven stream processing job
+│   └── ...                    # Flink helpers (if added)
 │
 ├── dashboard/                 # Web dashboard (Node.js)
 │   ├── app.js                 # Express application
@@ -77,8 +68,6 @@ NIDS-RealTime-System/
 ├── docker/                    # Docker configurations
 │   └── kafka-docker-compose.yml
 │
-├── tests/                     # Unit tests
-│
 ├── logs/                      # Log files (runtime)
 │
 ├── .env.example               # Environment template
@@ -89,7 +78,7 @@ NIDS-RealTime-System/
 ../Data/                       # LuFlow dataset (parent dir)
 ├── 2020/, 2021/, 2022/        # Raw network flow data
 ├── models/                    # Trained models
-└── *.ipynb                    # Notebooks for preprocessing/training
+└── *.ipynb                    # Notebooks for EDA and training
 
 ../processed_data/             # Processed data (parent dir)
 ├── train_processed.csv        # Training data
@@ -158,34 +147,31 @@ cp .env.example .env
 
 ## 🎯 Usage
 
-### 1. Train the Model
+### 1. Train/Retrain the Model
 
 ```bash
-# Using preprocessed data from parent directory
-python -m model.train_model ../processed_data/train_processed.csv ../processed_data/test_processed.csv
+# Build retraining dataset from data lake + Mongo labels and train candidate model
+python -m pipeline.retrain_pipeline --config configs/system_config.yaml
 ```
 
-### 2. Start Stream Simulator (Optional)
+### 2. (Optional) Produce Synthetic Traffic
 
 ```bash
-# Simulate network traffic (test mode)
-python -m streaming.simulator.stream_generator --mode test --count 10
-
-# Generate samples to file
-python -m streaming.simulator.stream_generator --mode sample --output samples.json
+# Produce synthetic events directly to Kafka
+python -m ingestion.kafka_producer --config configs/system_config.yaml --rate 20 --count 5000 --malicious-ratio 0.25
 ```
 
 ### 3. Run Full Streaming Pipeline
 
 ```bash
-# Run with synthetic data
-python -m streaming.main --mode both --rate 10 --duration 60
+# Start inference API
+python -m serving.api --config configs/system_config.yaml
 
-# Run with real data and model
-python -m streaming.main --mode both \
-    --data ../processed_data/test_processed.csv \
-    --model ../Data/models/cnn_lstm_luflow.keras \
-    --scaler ../processed_data/standard_scaler.joblib
+# Start Flink stream job (new terminal)
+python -m streaming.flink_job --config configs/system_config.yaml
+
+# Start decision consumer (new terminal)
+python -m orchestration.prediction_consumer --config configs/system_config.yaml
 ```
 
 ### 4. Start Dashboard
@@ -317,11 +303,8 @@ Detailed architecture and runbook: [docs/event-driven-streaming-architecture.md]
 ## 🧪 Testing
 
 ```bash
-# Run Python tests
-pytest tests/
-
-# Run with coverage
-pytest --cov=. tests/
+# Test command template (when tests are added)
+pytest
 ```
 
 ## 📊 Dashboard Screenshots
