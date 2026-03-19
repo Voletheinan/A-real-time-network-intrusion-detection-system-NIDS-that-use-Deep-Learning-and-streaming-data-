@@ -1,0 +1,299 @@
+"""
+Prediction Consumer - Reads predictions from Flink + applies DecisionEngine.
+
+This service:
+1. Consumes predictions from Kafka topic
+2. Runs DecisionEngine logic (threshold check, severity classification)
+3. Stores decisions in MongoDB, Elasticsearch, Data Lake, Feature Store
+4. Sends alerts for detected attacks
+
+Without this piece, predictions are lost!
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+from typing import Dict, Any
+
+from kafka import KafkaConsumer
+from kafka.errors import KafkaError
+import requests
+
+from configs.settings import load_config
+from storage.decision_engine import DecisionEngine
+from storage.mongo_connector import MongoConnector
+from storage.elasticsearch_connector import ElasticsearchConnector
+from storage.data_lake import DataLakeWriter
+from storage.feature_store import FeatureStore
+
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("orchestration.prediction_consumer")
+
+
+class PredictionConsumer:
+    """Consumes predictions from Kafka and applies DecisionEngine."""
+
+    def __init__(self, config_path: str | None = None):
+        """Initialize consumer and downstream storage components.
+        
+        Args:
+            config_path: Path to system YAML config.
+        """
+        self.config_path = config_path
+        cfg = load_config(config_path)
+
+        # Kafka config
+        kafka_cfg = cfg.section("kafka")
+        self.predictions_topic = kafka_cfg.get("predictions_topic", "network-traffic-predictions")
+        self.bootstrap_servers = kafka_cfg.get("bootstrap_servers", ["localhost:9092"])
+        self.consumer_group = kafka_cfg.get("consumer_group_decision", "nids-decision-engine-group")
+
+        # MongoDB config
+        mongo_cfg = cfg.section("mongodb")
+        mongo = MongoConnector(
+            uri=mongo_cfg.get("uri", "mongodb://localhost:27017"),
+            database=mongo_cfg.get("database", "nids"),
+            attacks_collection=mongo_cfg.get("attacks_collection", "attacks"),
+            predictions_collection=mongo_cfg.get("predictions_collection", "predictions"),
+        )
+
+        # Elasticsearch config
+        elasticsearch_cfg = cfg.section("elasticsearch")
+        elastic = ElasticsearchConnector(
+            hosts=elasticsearch_cfg.get("hosts", ["localhost:9200"]),
+            index=elasticsearch_cfg.get("index", "nids-events"),
+        )
+
+        # Data Lake config
+        data_lake_cfg = cfg.section("data_lake")
+        lake = DataLakeWriter(
+            raw_parquet_path=data_lake_cfg.get("raw_parquet_path", "./data_lake/raw"),
+            attack_parquet_path=data_lake_cfg.get("attack_parquet_path", "./data_lake/attacks"),
+            feature_parquet_path=data_lake_cfg.get("feature_parquet_path", "./data_lake/features"),
+        )
+
+        # Feature Store config
+        feature_store_cfg = cfg.section("feature_store")
+        feature_store = FeatureStore(
+            redis_url=feature_store_cfg.get("redis_url", "redis://localhost:6379"),
+            ttl_seconds=int(feature_store_cfg.get("online_ttl_seconds", feature_store_cfg.get("ttl_seconds", 3600))),
+            offline_path=feature_store_cfg.get("offline_path", "./data_lake/feature_store.parquet"),
+        )
+
+        # Decision Engine config
+        model_cfg = cfg.section("model")
+        decision_cfg = cfg.section("decision_engine")
+        self.engine = DecisionEngine(
+            attack_threshold=float(decision_cfg.get("attack_threshold", model_cfg.get("attack_threshold", 0.75))),
+            high_severity_threshold=float(decision_cfg.get("high_severity_threshold", model_cfg.get("high_severity_threshold", 0.9))),
+            mongo=mongo,
+            elastic=elastic,
+            lake=lake,
+            feature_store=feature_store,
+            feature_schema=str(model_cfg.get("feature_schema", "engineered")),
+            store_normal_predictions=bool(model_cfg.get("store_normal_predictions", False)),
+            alert_callback=self._alert_callback,
+        )
+
+        self.dashboard_url = os.getenv("NIDS_DASHBOARD_URL", "").rstrip("/")
+
+        # Kafka Consumer
+        self.consumer = None
+        self._init_consumer()
+
+        # Metrics
+        self.processed_count = 0
+        self.decision_count = 0
+        self.error_count = 0
+
+    def _init_consumer(self) -> None:
+        """Initialize Kafka consumer with error handling."""
+        try:
+            self.consumer = KafkaConsumer(
+                self.predictions_topic,
+                bootstrap_servers=self.bootstrap_servers,
+                group_id=self.consumer_group,
+                value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+                auto_offset_reset="latest",
+                enable_auto_commit=True,
+                max_poll_records=100,
+                session_timeout_ms=30000,
+            )
+            logger.info(
+                "Kafka consumer initialized | topic=%s | brokers=%s | group=%s",
+                self.predictions_topic,
+                self.bootstrap_servers,
+                self.consumer_group,
+            )
+        except KafkaError as exc:
+            logger.exception("Failed to initialize Kafka consumer")
+            raise
+
+    def _alert_callback(self, decision: Dict[str, Any]) -> None:
+        """Callback when attack is detected."""
+        logger.warning(
+            "🚨 ATTACK DETECTED | flow_id=%s | score=%.4f | severity=%s",
+            decision.get("flow_id"),
+            decision.get("attack_score", 0.0),
+            decision.get("severity", "unknown"),
+        )
+
+    def process_prediction(self, prediction: Dict[str, Any]) -> bool:
+        """Process a single prediction through DecisionEngine.
+        
+        Args:
+            prediction: Prediction record from Flink.
+        
+        Returns:
+            True if successful, False otherwise.
+        """
+        try:
+            # Extract event features and prediction result
+            # Prediction structure from Flink:
+            # {
+            #   "ok": True,
+            #   "flow_id": "...",
+            #   "event_time": "...",
+            #   "window_start_ms": ...,
+            #   "window_end_ms": ...,
+            #   "event_count": ...,
+            #   "features": {"packet_size": ..., "frequency": ..., "time_window": ...},
+            #   "prediction": {"predicted_label": "normal", "class_id": 0, "attack_score": 0.15, "is_attack": False, "latency_ms": 3.42}
+            # }
+
+            if not prediction.get("ok", False):
+                logger.warning("Skipping error prediction: %s", prediction.get("error"))
+                return False
+
+            # Build event dict from prediction context
+            event = {
+                "flow_id": prediction.get("flow_id"),
+                "event_time": prediction.get("event_time"),
+                "window_start_ms": prediction.get("window_start_ms"),
+                "window_end_ms": prediction.get("window_end_ms"),
+                "event_count": prediction.get("event_count"),
+                "features": prediction.get("features", {}),
+                "inference_latency_ms": prediction.get("prediction", {}).get("latency_ms", 0),
+            }
+
+            prediction_result = prediction.get("prediction", {})
+
+            # Process through DecisionEngine
+            decision = self.engine.process(event, prediction_result)
+
+            self.decision_count += 1
+            logger.info(
+                "Decision made | flow_id=%s | score=%.4f | is_attack=%s | severity=%s | latency=%.2fms",
+                decision.get("flow_id"),
+                decision.get("attack_score", 0.0),
+                decision.get("is_attack", False),
+                decision.get("severity", "unknown"),
+                decision.get("processing_time_ms", 0),
+            )
+
+            if self.dashboard_url:
+                try:
+                    dashboard_payload = {
+                        "flow_id": decision.get("flow_id"),
+                        "predicted_label": prediction_result.get("predicted_label"),
+                        "class_id": prediction_result.get("class_id"),
+                        "class_name": prediction_result.get("predicted_label"),
+                        "attack_score": prediction_result.get("attack_score", 0.0),
+                        "is_attack": prediction_result.get("is_attack", False),
+                        "severity": decision.get("severity", "normal"),
+                        "event_time": decision.get("event_time"),
+                        "features": prediction.get("features", {}),
+                    }
+                    requests.post(
+                        f"{self.dashboard_url}/api/prediction",
+                        json=dashboard_payload,
+                        timeout=3,
+                    )
+                except Exception:
+                    logger.warning("Failed to push prediction to dashboard endpoint")
+
+            return True
+
+        except Exception as exc:
+            logger.exception("Error processing prediction")
+            self.error_count += 1
+            return False
+
+    def run(self) -> None:
+        """Main consumer loop."""
+        logger.info("Starting prediction consumer loop")
+        logger.info(
+            "Configuration | predictions_topic=%s | attack_threshold=%.2f | high_severity_threshold=%.2f",
+            self.predictions_topic,
+            self.engine.attack_threshold,
+            self.engine.high_severity_threshold,
+        )
+
+        try:
+            for message in self.consumer:
+                try:
+                    self.processed_count += 1
+                    prediction = message.value
+
+                    # Process the prediction
+                    self.process_prediction(prediction)
+
+                    # Log progress
+                    if self.processed_count % 100 == 0:
+                        logger.info(
+                            "Progress | processed=%d | decisions=%d | errors=%d | success_rate=%.1f%%",
+                            self.processed_count,
+                            self.decision_count,
+                            self.error_count,
+                            100 * self.decision_count / self.processed_count if self.processed_count > 0 else 0,
+                        )
+
+                except json.JSONDecodeError as exc:
+                    logger.error("Failed to decode message: %s", exc)
+                    self.error_count += 1
+                except Exception as exc:
+                    logger.exception("Unexpected error processing message")
+                    self.error_count += 1
+
+        except KeyboardInterrupt:
+            logger.info("Consumer interrupted by user")
+        except Exception as exc:
+            logger.exception("Fatal error in consumer loop")
+            raise
+        finally:
+            if self.consumer:
+                self.consumer.close()
+            logger.info(
+                "Consumer stopped | processed=%d | decisions=%d | errors=%d",
+                self.processed_count,
+                self.decision_count,
+                self.error_count,
+            )
+
+
+def main() -> None:
+    """Entry point for prediction consumer."""
+    parser = argparse.ArgumentParser(
+        description="Prediction Consumer - DecisionEngine integration",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--config",
+        default=None,
+        help="Path to system_config.yaml (default: configs/system_config.yaml)",
+    )
+    args = parser.parse_args()
+
+    consumer = PredictionConsumer(config_path=args.config)
+    consumer.run()
+
+
+if __name__ == "__main__":
+    main()

@@ -166,24 +166,12 @@ class StreamGenerator:
         Returns:
             Dictionary of network traffic features matching LuFlow schema
         """
-        # Map generic types to specific patterns
-        if traffic_type == 'malicious':
-            # Randomly select a malicious pattern
-            pattern_key = random.choice(['malicious_ddos', 'malicious_portscan', 'malicious_bruteforce'])
-            label = 1
-        elif traffic_type == 'outlier':
-            # Outlier uses benign base with noise
-            pattern_key = 'benign'
-            label = 2
-        else:
-            pattern_key = 'benign'
-            label = 0
-        
-        pattern = ATTACK_PATTERNS.get(pattern_key, ATTACK_PATTERNS['benign'])
+        # Get patterns for traffic type
+        pattern = ATTACK_PATTERNS.get(traffic_type, ATTACK_PATTERNS['benign'])
         
         # Generate timestamp-based features
         current_time = time.time()
-        duration = random.uniform(*pattern['duration'])
+        duration = random.uniform(*pattern['duration_range'])
         
         # Generate raw traffic data matching LuFlow features
         traffic = {
@@ -194,8 +182,8 @@ class StreamGenerator:
             'src_ip': random.randint(1, 255),  # Encoded IP
             'dest_ip': random.randint(1, 255),
             'src_port': random.randint(1024, 65535),
-            'dest_port': random.choice([80, 443, 22, 21, 3389, 8080, 53]),  # Common ports
-            'proto': random.choice([6, 17, 1]),  # 6=TCP, 17=UDP, 1=ICMP
+            'dest_port': random.choice(pattern['dest_ports']),
+            'proto': random.choice(pattern['protocols']),  # 6=TCP, 17=UDP, 1=ICMP
             
             # Time features
             'time_start': current_time,
@@ -203,28 +191,21 @@ class StreamGenerator:
             'duration': duration,
             
             # Packet statistics
-            'num_pkts_in': random.randint(*pattern['num_pkts_in']),
-            'num_pkts_out': random.randint(*pattern['num_pkts_out']),
-            'bytes_in': random.randint(*pattern['bytes_in']),
-            'bytes_out': random.randint(*pattern['bytes_out']),
+            'num_pkts_in': random.randint(*pattern['pkts_range']),
+            'num_pkts_out': random.randint(pattern['pkts_range'][0]//2, pattern['pkts_range'][1]),
+            'bytes_in': random.randint(*pattern['bytes_range']),
+            'bytes_out': random.randint(pattern['bytes_range'][0]//2, pattern['bytes_range'][1]),
             
             # Flow characteristics
-            'avg_ipt': random.uniform(*pattern['avg_ipt']),  # Inter-packet time
-            'entropy': random.uniform(*pattern['entropy']),
-            'total_entropy': random.uniform(pattern['entropy'][0]*2, pattern['entropy'][1]*3),
+            'avg_ipt': random.uniform(*pattern['ipt_range']),  # Inter-packet time
+            'entropy': random.uniform(*pattern['entropy_range']),
+            'total_entropy': random.uniform(pattern['entropy_range'][0]*2, pattern['entropy_range'][1]*3),
             
             # Metadata
             '_traffic_type': traffic_type,
-            '_pattern': pattern_key,
-            '_label': label,
+            '_label': LABEL_MAPPING[traffic_type],
             '_simulated': True
         }
-        
-        # Add noise for outliers to create anomalous but not clearly malicious patterns
-        if traffic_type == 'outlier':
-            traffic['bytes_in'] = int(traffic['bytes_in'] * random.uniform(0.1, 10))
-            traffic['entropy'] = traffic['entropy'] * random.uniform(0.5, 1.5)
-            traffic['avg_ipt'] = traffic['avg_ipt'] * random.uniform(0.1, 5)
         
         return traffic
     

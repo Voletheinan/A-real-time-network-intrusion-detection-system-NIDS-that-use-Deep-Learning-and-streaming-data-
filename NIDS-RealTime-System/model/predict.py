@@ -87,9 +87,27 @@ class NIDSPredictor:
         if self.scaler is not None:
             data = self.scaler.transform(data)
         
-        # Reshape for CNN-LSTM (samples, timesteps, features)
+        # Reshape for CNN-LSTM (samples, timesteps, features).
+        # Auto-detect the expected layout from model input shape when available.
         if len(data.shape) == 2:
-            data = data.reshape(data.shape[0], 1, data.shape[1])
+            input_shape = getattr(self.model, 'input_shape', None)
+            if isinstance(input_shape, list):
+                input_shape = input_shape[0]
+
+            if isinstance(input_shape, tuple) and len(input_shape) == 3:
+                expected_timesteps = input_shape[1]
+                expected_features = input_shape[2]
+                n_features = data.shape[1]
+
+                if expected_timesteps == n_features and expected_features == 1:
+                    data = data.reshape(data.shape[0], n_features, 1)
+                elif expected_timesteps == 1 and expected_features == n_features:
+                    data = data.reshape(data.shape[0], 1, n_features)
+                else:
+                    # Fallback to legacy behavior when shape is dynamic/unknown.
+                    data = data.reshape(data.shape[0], 1, n_features)
+            else:
+                data = data.reshape(data.shape[0], 1, data.shape[1])
         
         return data
     

@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PIP_DEFAULT_TIMEOUT=120
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    netcat-openbsd \
+    openjdk-21-jre-headless \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /opt/flink/lib \
+    && curl -fsSL -o /opt/flink/lib/flink-sql-connector-kafka-3.2.0-1.19.jar \
+    https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.2.0-1.19/flink-sql-connector-kafka-3.2.0-1.19.jar
+
+COPY requirements.flink.txt /tmp/requirements.flink.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --prefer-binary -r /tmp/requirements.flink.txt
+
+COPY . /app
+
+CMD ["python", "-m", "streaming.flink_job", "--config", "/app/configs/system_config.yaml"]

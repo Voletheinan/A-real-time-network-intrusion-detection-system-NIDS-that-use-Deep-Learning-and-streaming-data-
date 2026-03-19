@@ -271,6 +271,49 @@ Output (Softmax - N classes)
 
 See [.env.example](.env.example) for all configuration options.
 
+## 🚀 Event-Driven Streaming-First (V2)
+
+This repository now includes a production-style event-driven architecture with continuous learning:
+
+```text
+Data Source -> Kafka -> Flink -> Inference API -> Decision Engine
+-> MongoDB + Elasticsearch + Data Lake -> Feature Store
+-> Spark Retrain -> MLflow Registry -> Auto Deploy
+```
+
+### New Modules
+
+- `configs/` central YAML and env override config
+- `ingestion/` Kafka producer with partition key and synthetic network events
+- `streaming/flink_job.py` Flink parsing, windowing, aggregation, and model scoring workflow
+- `serving/api.py` FastAPI inference service for active model
+- `storage/` Decision Engine with MongoDB, Elasticsearch, Data Lake, Feature Store
+- `pipeline/retrain_pipeline.py` Spark retraining pipeline
+- `orchestration/continuous_learning.py` feedback loop for auto retrain and auto deploy
+- `ml/` model/training/inference submodules with MLflow tracking and model promotion
+
+### V2 Local Run (Quick Path)
+
+```bash
+# 1) Start infra stack
+cd docker
+docker compose -f kafka-docker-compose.yml up -d
+
+# 2) Start inference API
+python -m serving.api --config configs/system_config.yaml
+
+# 3) Start Flink stream job
+python -m streaming.flink_job --config configs/system_config.yaml
+
+# 4) Start traffic ingestion
+python -m ingestion.kafka_producer --config configs/system_config.yaml --rate 20 --count 5000
+
+# 5) Start continuous learning loop
+python -m orchestration.continuous_learning --config configs/system_config.yaml
+```
+
+Detailed architecture and runbook: [docs/event-driven-streaming-architecture.md](docs/event-driven-streaming-architecture.md)
+
 ## 🧪 Testing
 
 ```bash

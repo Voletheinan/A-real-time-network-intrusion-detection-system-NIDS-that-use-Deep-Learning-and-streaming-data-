@@ -65,8 +65,48 @@ const dashboardState = {
         model: false,
         mongodb: false,
         consumer: false
-    }
+    },
+    recentPredictions: []
 };
+
+function normalizePredictionLabel(rawLabel) {
+    const label = String(rawLabel || '').toLowerCase();
+
+    if (label === 'normal') return 'benign';
+    if (label === 'attack') return 'malicious';
+    return label;
+}
+
+function updateStatsFromPrediction(prediction) {
+    const label = normalizePredictionLabel(
+        prediction.class_name || prediction.prediction || prediction.predicted_label
+    );
+
+    dashboardState.stats.total++;
+    if (label === 'benign') {
+        dashboardState.stats.benign++;
+    } else if (label === 'malicious') {
+        dashboardState.stats.malicious++;
+        dashboardState.stats.alerts++;
+    } else if (label === 'outlier') {
+        dashboardState.stats.outlier++;
+    }
+
+    return label;
+}
+
+function storeRecentPrediction(prediction, normalizedLabel) {
+    const entry = {
+        ...prediction,
+        normalized_label: normalizedLabel,
+        _received_at: Date.now()
+    };
+
+    dashboardState.recentPredictions.unshift(entry);
+    if (dashboardState.recentPredictions.length > 200) {
+        dashboardState.recentPredictions.pop();
+    }
+}
 
 io.on('connection', (socket) => {
     dashboardState.connected++;
@@ -75,6 +115,9 @@ io.on('connection', (socket) => {
     // Send current state to new client
     socket.emit('system-status', dashboardState.systemStatus);
     socket.emit('stats-update', { stats: dashboardState.stats });
+    socket.emit('prediction-history', {
+        predictions: dashboardState.recentPredictions.slice(0, 50)
+    });
     
     socket.on('disconnect', () => {
         dashboardState.connected--;
@@ -93,20 +136,14 @@ app.set('dashboardState', dashboardState);
 // Receive predictions from AI Consumer
 app.post('/api/prediction', (req, res) => {
     const prediction = req.body;
-    
-    // Update stats
-    dashboardState.stats.total++;
-    if (prediction.class_name === 'benign' || prediction.prediction === 'benign') {
-        dashboardState.stats.benign++;
-    } else if (prediction.class_name === 'malicious' || prediction.prediction === 'malicious') {
-        dashboardState.stats.malicious++;
-        dashboardState.stats.alerts++;
-    } else if (prediction.class_name === 'outlier' || prediction.prediction === 'outlier') {
-        dashboardState.stats.outlier++;
-    }
+    const normalizedLabel = updateStatsFromPrediction(prediction);
+    storeRecentPrediction(prediction, normalizedLabel);
     
     // Broadcast to all dashboard clients
-    io.emit('prediction', prediction);
+    io.emit('prediction', {
+        ...prediction,
+        normalized_label: normalizedLabel
+    });
     
     res.json({ success: true });
 });
@@ -117,15 +154,13 @@ app.post('/api/predictions/batch', (req, res) => {
     
     if (Array.isArray(predictions)) {
         predictions.forEach(prediction => {
-            dashboardState.stats.total++;
-            if (prediction.class_name === 'benign') dashboardState.stats.benign++;
-            else if (prediction.class_name === 'malicious') {
-                dashboardState.stats.malicious++;
-                dashboardState.stats.alerts++;
-            }
-            else if (prediction.class_name === 'outlier') dashboardState.stats.outlier++;
+            const normalizedLabel = updateStatsFromPrediction(prediction);
+            storeRecentPrediction(prediction, normalizedLabel);
             
-            io.emit('prediction', prediction);
+            io.emit('prediction', {
+                ...prediction,
+                normalized_label: normalizedLabel
+            });
         });
     }
     
@@ -163,7 +198,9 @@ app.post('/api/stats/reset', (req, res) => {
         outlier: 0,
         alerts: 0
     };
+    dashboardState.recentPredictions = [];
     io.emit('stats-update', { stats: dashboardState.stats });
+    io.emit('prediction-history', { predictions: [] });
     res.json({ success: true });
 });
 
@@ -187,11 +224,13 @@ app.post('/api/attack-simulation', (req, res) => {
             simulated: true
         };
         
-        dashboardState.stats.total++;
-        dashboardState.stats.malicious++;
-        dashboardState.stats.alerts++;
+        const normalizedLabel = updateStatsFromPrediction(prediction);
+        storeRecentPrediction(prediction, normalizedLabel);
         
-        io.emit('prediction', prediction);
+        io.emit('prediction', {
+            ...prediction,
+            normalized_label: normalizedLabel
+        });
     }
     
     res.json({ success: true, packets_injected: numPackets });
