@@ -145,3 +145,15 @@ dist
 # Vite logs files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+# Các file máy ảo và backup nặng (Vừa tạo nãy giờ)
+*.tar
+DockerData/
+DockerBackup/
+nids_model.keras
+
+# Các file môi trường ảo và rác hệ thống
+venv/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
