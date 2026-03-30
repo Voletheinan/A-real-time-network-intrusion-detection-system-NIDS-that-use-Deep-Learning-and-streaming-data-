@@ -147,6 +147,35 @@ cp .env.example .env
 
 ## 🎯 Usage
 
+### Accuracy-First Minimal Run (Recommended)
+
+Use this profile when you want reliable predictions with the least operational complexity.
+
+- Strict schema validation is enabled in inference API (no auto pad/truncate).
+- Decision consumer writes to MongoDB by default.
+- Elasticsearch, Data Lake, and Feature Store are disabled by default via `storage.*` flags in config.
+
+```bash
+# 1) Start inference API
+python -m serving.api --config configs/system_config.yaml
+
+# 2) Start Flink stream job
+python -m streaming.flink_job --config configs/system_config.yaml
+
+# 3) Start decision consumer
+python -m orchestration.prediction_consumer --config configs/system_config.yaml
+```
+
+If you need additional sinks, set these in `configs/system_config.yaml`:
+
+```yaml
+storage:
+    enable_mongo: true
+    enable_elasticsearch: true
+    enable_data_lake: true
+    enable_feature_store: true
+```
+
 ### 1. Train/Retrain the Model
 
 ```bash

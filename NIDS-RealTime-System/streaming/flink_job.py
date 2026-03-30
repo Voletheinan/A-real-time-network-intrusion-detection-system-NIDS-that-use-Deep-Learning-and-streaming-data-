@@ -228,14 +228,20 @@ def build_pipeline(config_path: str | None = None):
     )
 
     prediction_sink = _build_kafka_sink(bootstrap_servers, prediction_topic)
-    error_sink = _build_kafka_sink(bootstrap_servers, error_topic)
+    parse_error_sink = _build_kafka_sink(bootstrap_servers, error_topic)
+    inference_error_sink = _build_kafka_sink(bootstrap_servers, error_topic)
 
     stream = env.from_source(source, WatermarkStrategy.no_watermarks(), "raw-kafka-source")
 
     parsed_stream = stream.map(ParseJsonEvent(), output_type=Types.PICKLED_BYTE_ARRAY())
 
     parse_error_stream = parsed_stream.filter(lambda x: not x.get("ok", False))
-    parse_error_stream.map(lambda x: json.dumps(x), output_type=Types.STRING()).sink_to(error_sink)
+    (
+        parse_error_stream
+        .map(lambda x: json.dumps(x), output_type=Types.STRING())
+        .sink_to(parse_error_sink)
+        .name("parse-error-kafka-sink")
+    )
 
     valid_stream = parsed_stream.filter(lambda x: x.get("ok", False)).map(
         lambda x: x["data"],
@@ -260,10 +266,20 @@ def build_pipeline(config_path: str | None = None):
     )
 
     prediction_stream = inference_stream.filter(lambda x: x.get("ok", False))
-    prediction_stream.map(lambda x: json.dumps(x), output_type=Types.STRING()).sink_to(prediction_sink)
+    (
+        prediction_stream
+        .map(lambda x: json.dumps(x), output_type=Types.STRING())
+        .sink_to(prediction_sink)
+        .name("prediction-kafka-sink")
+    )
 
     inference_error_stream = inference_stream.filter(lambda x: not x.get("ok", False))
-    inference_error_stream.map(lambda x: json.dumps(x), output_type=Types.STRING()).sink_to(error_sink)
+    (
+        inference_error_stream
+        .map(lambda x: json.dumps(x), output_type=Types.STRING())
+        .sink_to(inference_error_sink)
+        .name("inference-error-kafka-sink")
+    )
 
     logger.info(
         "Starting Flink NIDS job | source=%s | prediction=%s | error=%s",

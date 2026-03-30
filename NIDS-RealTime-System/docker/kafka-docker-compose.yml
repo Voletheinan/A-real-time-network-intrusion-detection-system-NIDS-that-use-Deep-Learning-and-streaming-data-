@@ -69,6 +69,27 @@ services:
     networks:
       - nids-network
 
+  # Dashboard service for realtime monitoring
+  dashboard:
+    image: node:20-alpine
+    container_name: nids-dashboard
+    working_dir: /app/dashboard
+    command: sh -c "npm install --no-fund --no-audit && npm start"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/stats >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
   # Redis for online feature store
   redis:
     image: redis:7.2-alpine
@@ -239,7 +260,7 @@ services:
       NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
       NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
       NIDS_REDIS_URL: redis://redis:6379/0
-      NIDS_DASHBOARD_URL: http://host.docker.internal:3000
+      NIDS_DASHBOARD_URL: http://dashboard:3000
     depends_on:
       kafka:
         condition: service_healthy
@@ -249,8 +270,29 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+      dashboard:
+        condition: service_healthy
       flink-pipeline:
         condition: service_started
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
+  # Synthetic traffic producer to keep pipeline realtime
+  traffic-producer:
+    image: nids-app:local
+    container_name: nids-traffic-producer
+    command: >
+      /bin/sh -c "while true; do
+      python -m ingestion.kafka_producer --config /app/configs/system_config.yaml --rate 10 --count 1200 --malicious-ratio 0.25;
+      sleep 1;
+      done"
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
     volumes:
       - ..:/app
     networks:

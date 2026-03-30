@@ -16,7 +16,6 @@ from pydantic import BaseModel, field_validator
 
 from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
-from ml.model.features import FEATURE_COLUMNS
 
 
 logging.basicConfig(
@@ -171,17 +170,6 @@ class ModelServer:
             logger.exception("Failed to reload model: %s", str(exc))
             raise
 
-    def _detect_input_schema(self, features: Dict[str, float]) -> str:
-        feature_keys = set(features.keys())
-        full_keys = set(FEATURE_COLUMNS)
-        engineered_keys = set(FeatureSchema.ENGINEERED_FEATURES)
-
-        if full_keys.issubset(feature_keys):
-            return "full"
-        if engineered_keys.issubset(feature_keys):
-            return "engineered"
-        return self.feature_schema
-
     def predict(self, features: Dict[str, float]) -> PredictResponse:
         """Perform inference on input features.
         
@@ -213,46 +201,25 @@ class ModelServer:
             
             logger.debug("Predict call received with %d features", len(features))
 
-            input_schema = self._detect_input_schema(features)
+            FeatureSchema.validate_numeric(features, strict=True)
+            FeatureSchema.validate(features, self.feature_schema, strict=True)
 
-            # Feature preparation: support engineered 3-tuple OR legacy 15-dim feature list
-            if input_schema == "engineered":
-                converted = FeatureSchema.convert_to_schema(features, "engineered")
-                ordered = np.array(
-                    [[
-                        float(converted.get("packet_size", 0.0)),
-                        float(converted.get("frequency", 0.0)),
-                        float(converted.get("time_window", 0.0)),
-                    ]],
-                    dtype=np.float32,
-                )
-                logger.debug("Using engineered feature schema (3-dim)")
-            else:
-                # Route 2: Full legacy feature columns
-                ordered = np.array(
-                    [[float(features.get(col, 0.0)) for col in FEATURE_COLUMNS]],
-                    dtype=np.float32,
-                )
-                logger.debug("Using full feature schema (%d-dim)", len(FEATURE_COLUMNS))
+            ordered_feature_names = FeatureSchema.get_feature_list(self.feature_schema)
+            ordered = np.array(
+                [[float(features[col]) for col in ordered_feature_names]],
+                dtype=np.float32,
+            )
 
-            # Warn if payload shape differs from configured model feature count
             if ordered.shape[1] != self.expected_num_features:
-                logger.warning(
-                    "Input feature width=%d differs from configured expected_num_features=%d",
-                    ordered.shape[1],
-                    self.expected_num_features,
+                raise ValueError(
+                    f"Input feature width={ordered.shape[1]} does not match expected_num_features={self.expected_num_features}"
                 )
 
-            # Handle dimensionality mismatch with scaler
-            expected_dims = int(getattr(self.scaler, "n_features_in_", ordered.shape[1]))
-            if ordered.shape[1] < expected_dims:
-                padded = np.zeros((1, expected_dims), dtype=np.float32)
-                padded[:, : ordered.shape[1]] = ordered
-                ordered = padded
-                logger.debug("Padded features from %d to %d dims", ordered.shape[1] - (expected_dims - ordered.shape[1]), expected_dims)
-            elif ordered.shape[1] > expected_dims:
-                ordered = ordered[:, :expected_dims]
-                logger.debug("Truncated features from %d to %d dims", ordered.shape[1] + (ordered.shape[1] - expected_dims), expected_dims)
+            scaler_expected_dims = int(getattr(self.scaler, "n_features_in_", ordered.shape[1]))
+            if ordered.shape[1] != scaler_expected_dims:
+                raise ValueError(
+                    f"Input feature width={ordered.shape[1]} does not match scaler dimensions={scaler_expected_dims}"
+                )
 
             # Preprocessing
             scaled = self.scaler.transform(ordered)

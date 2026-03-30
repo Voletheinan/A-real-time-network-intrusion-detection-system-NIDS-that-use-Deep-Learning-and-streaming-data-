@@ -23,6 +23,10 @@ COPY requirements.flink.txt /tmp/requirements.flink.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --prefer-binary -r /tmp/requirements.flink.txt
 
+# Reduce noisy, non-actionable metric collision logs from Kafka sink committers.
+RUN printf "\n# NIDS: reduce MetricGroup warning noise\nlogger.metricgroup.name = org.apache.flink.metrics.MetricGroup\nlogger.metricgroup.level = ERROR\n" \
+    >> /usr/local/lib/python3.11/site-packages/pyflink/conf/log4j-cli.properties
+
 COPY . /app
 
 CMD ["python", "-m", "streaming.flink_job", "--config", "/app/configs/system_config.yaml"]

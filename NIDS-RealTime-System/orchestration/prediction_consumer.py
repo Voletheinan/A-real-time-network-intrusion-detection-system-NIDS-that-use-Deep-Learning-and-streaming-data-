@@ -16,12 +16,15 @@ import argparse
 import json
 import logging
 import os
+import time
 from typing import Dict, Any
 
 from kafka import KafkaConsumer
 from kafka.errors import KafkaError
 import requests
+from requests import RequestException
 
+from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
 from storage.decision_engine import DecisionEngine
 from storage.mongo_connector import MongoConnector
@@ -49,6 +52,12 @@ class PredictionConsumer:
         self.config_path = config_path
         cfg = load_config(config_path)
 
+        storage_cfg = cfg.section("storage")
+        self.enable_mongo = bool(storage_cfg.get("enable_mongo", True))
+        self.enable_elasticsearch = bool(storage_cfg.get("enable_elasticsearch", True))
+        self.enable_data_lake = bool(storage_cfg.get("enable_data_lake", True))
+        self.enable_feature_store = bool(storage_cfg.get("enable_feature_store", True))
+
         # Kafka config
         kafka_cfg = cfg.section("kafka")
         self.predictions_topic = kafka_cfg.get("predictions_topic", "network-traffic-predictions")
@@ -56,36 +65,44 @@ class PredictionConsumer:
         self.consumer_group = kafka_cfg.get("consumer_group_decision", "nids-decision-engine-group")
 
         # MongoDB config
-        mongo_cfg = cfg.section("mongodb")
-        mongo = MongoConnector(
-            uri=mongo_cfg.get("uri", "mongodb://localhost:27017"),
-            database=mongo_cfg.get("database", "nids"),
-            attacks_collection=mongo_cfg.get("attacks_collection", "attacks"),
-            predictions_collection=mongo_cfg.get("predictions_collection", "predictions"),
-        )
+        mongo = None
+        if self.enable_mongo:
+            mongo_cfg = cfg.section("mongodb")
+            mongo = MongoConnector(
+                uri=mongo_cfg.get("uri", "mongodb://localhost:27017"),
+                database=mongo_cfg.get("database", "nids"),
+                attacks_collection=mongo_cfg.get("attacks_collection", "attacks"),
+                predictions_collection=mongo_cfg.get("predictions_collection", "predictions"),
+            )
 
         # Elasticsearch config
-        elasticsearch_cfg = cfg.section("elasticsearch")
-        elastic = ElasticsearchConnector(
-            hosts=elasticsearch_cfg.get("hosts", ["localhost:9200"]),
-            index=elasticsearch_cfg.get("index", "nids-events"),
-        )
+        elastic = None
+        if self.enable_elasticsearch:
+            elasticsearch_cfg = cfg.section("elasticsearch")
+            elastic = ElasticsearchConnector(
+                hosts=elasticsearch_cfg.get("hosts", ["localhost:9200"]),
+                index=elasticsearch_cfg.get("index", "nids-events"),
+            )
 
         # Data Lake config
-        data_lake_cfg = cfg.section("data_lake")
-        lake = DataLakeWriter(
-            raw_parquet_path=data_lake_cfg.get("raw_parquet_path", "./data_lake/raw"),
-            attack_parquet_path=data_lake_cfg.get("attack_parquet_path", "./data_lake/attacks"),
-            feature_parquet_path=data_lake_cfg.get("feature_parquet_path", "./data_lake/features"),
-        )
+        lake = None
+        if self.enable_data_lake:
+            data_lake_cfg = cfg.section("data_lake")
+            lake = DataLakeWriter(
+                raw_parquet_path=data_lake_cfg.get("raw_parquet_path", "./data_lake/raw"),
+                attack_parquet_path=data_lake_cfg.get("attack_parquet_path", "./data_lake/attacks"),
+                feature_parquet_path=data_lake_cfg.get("feature_parquet_path", "./data_lake/features"),
+            )
 
         # Feature Store config
-        feature_store_cfg = cfg.section("feature_store")
-        feature_store = FeatureStore(
-            redis_url=feature_store_cfg.get("redis_url", "redis://localhost:6379"),
-            ttl_seconds=int(feature_store_cfg.get("online_ttl_seconds", feature_store_cfg.get("ttl_seconds", 3600))),
-            offline_path=feature_store_cfg.get("offline_path", "./data_lake/feature_store.parquet"),
-        )
+        feature_store = None
+        if self.enable_feature_store:
+            feature_store_cfg = cfg.section("feature_store")
+            feature_store = FeatureStore(
+                redis_url=feature_store_cfg.get("redis_url", "redis://localhost:6379"),
+                ttl_seconds=int(feature_store_cfg.get("online_ttl_seconds", feature_store_cfg.get("ttl_seconds", 3600))),
+                offline_path=feature_store_cfg.get("offline_path", "./data_lake/feature_store.parquet"),
+            )
 
         # Decision Engine config
         model_cfg = cfg.section("model")
@@ -102,7 +119,22 @@ class PredictionConsumer:
             alert_callback=self._alert_callback,
         )
 
+        logger.info(
+            "Storage sinks | mongo=%s | elasticsearch=%s | data_lake=%s | feature_store=%s",
+            self.enable_mongo,
+            self.enable_elasticsearch,
+            self.enable_data_lake,
+            self.enable_feature_store,
+        )
+
         self.dashboard_url = os.getenv("NIDS_DASHBOARD_URL", "").rstrip("/")
+        self._dashboard_available: bool | None = None
+        self._last_dashboard_warning_ts = 0.0
+
+        if self.dashboard_url:
+            logger.info("Dashboard integration enabled | url=%s", self.dashboard_url)
+        else:
+            logger.info("Dashboard integration disabled (NIDS_DASHBOARD_URL not set)")
 
         # Kafka Consumer
         self.consumer = None
@@ -145,6 +177,58 @@ class PredictionConsumer:
             decision.get("severity", "unknown"),
         )
 
+    def _prepare_features_for_engine(self, raw_features: Dict[str, Any]) -> Dict[str, float]:
+        """Normalize feature payload to the schema configured for DecisionEngine."""
+        if not isinstance(raw_features, dict):
+            raw_features = {}
+
+        return FeatureSchema.convert_to_schema(raw_features, self.engine.feature_schema)
+
+    def _push_to_dashboard(
+        self,
+        decision: Dict[str, Any],
+        prediction_result: Dict[str, Any],
+        features: Dict[str, float],
+    ) -> None:
+        if not self.dashboard_url:
+            return
+
+        dashboard_payload = {
+            "flow_id": decision.get("flow_id"),
+            "predicted_label": prediction_result.get("predicted_label"),
+            "class_id": prediction_result.get("class_id"),
+            "class_name": prediction_result.get("predicted_label"),
+            "attack_score": prediction_result.get("attack_score", 0.0),
+            "is_attack": prediction_result.get("is_attack", False),
+            "severity": decision.get("severity", "normal"),
+            "event_time": decision.get("event_time"),
+            "features": features,
+        }
+
+        try:
+            response = requests.post(
+                f"{self.dashboard_url}/api/prediction",
+                json=dashboard_payload,
+                timeout=3,
+            )
+            response.raise_for_status()
+
+            if self._dashboard_available is False:
+                logger.info("Dashboard endpoint recovered: %s", self.dashboard_url)
+
+            self._dashboard_available = True
+        except RequestException as exc:
+            now = time.time()
+            if self._dashboard_available is not False or (now - self._last_dashboard_warning_ts) >= 30:
+                logger.warning(
+                    "Failed to push prediction to dashboard endpoint (%s): %s",
+                    self.dashboard_url,
+                    exc,
+                )
+                self._last_dashboard_warning_ts = now
+
+            self._dashboard_available = False
+
     def process_prediction(self, prediction: Dict[str, Any]) -> bool:
         """Process a single prediction through DecisionEngine.
         
@@ -172,6 +256,9 @@ class PredictionConsumer:
                 logger.warning("Skipping error prediction: %s", prediction.get("error"))
                 return False
 
+            raw_features = prediction.get("features", {})
+            normalized_features = self._prepare_features_for_engine(raw_features)
+
             # Build event dict from prediction context
             event = {
                 "flow_id": prediction.get("flow_id"),
@@ -179,7 +266,7 @@ class PredictionConsumer:
                 "window_start_ms": prediction.get("window_start_ms"),
                 "window_end_ms": prediction.get("window_end_ms"),
                 "event_count": prediction.get("event_count"),
-                "features": prediction.get("features", {}),
+                "features": normalized_features,
                 "inference_latency_ms": prediction.get("prediction", {}).get("latency_ms", 0),
             }
 
@@ -195,29 +282,10 @@ class PredictionConsumer:
                 decision.get("attack_score", 0.0),
                 decision.get("is_attack", False),
                 decision.get("severity", "unknown"),
-                decision.get("processing_time_ms", 0),
+                decision.get("decision_processing_time_ms", 0),
             )
 
-            if self.dashboard_url:
-                try:
-                    dashboard_payload = {
-                        "flow_id": decision.get("flow_id"),
-                        "predicted_label": prediction_result.get("predicted_label"),
-                        "class_id": prediction_result.get("class_id"),
-                        "class_name": prediction_result.get("predicted_label"),
-                        "attack_score": prediction_result.get("attack_score", 0.0),
-                        "is_attack": prediction_result.get("is_attack", False),
-                        "severity": decision.get("severity", "normal"),
-                        "event_time": decision.get("event_time"),
-                        "features": prediction.get("features", {}),
-                    }
-                    requests.post(
-                        f"{self.dashboard_url}/api/prediction",
-                        json=dashboard_payload,
-                        timeout=3,
-                    )
-                except Exception:
-                    logger.warning("Failed to push prediction to dashboard endpoint")
+            self._push_to_dashboard(decision, prediction_result, normalized_features)
 
             return True
 

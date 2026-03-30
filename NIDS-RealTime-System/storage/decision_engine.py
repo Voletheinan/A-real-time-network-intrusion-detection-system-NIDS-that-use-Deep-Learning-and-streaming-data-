@@ -22,10 +22,10 @@ class DecisionEngine:
         self,
         attack_threshold: float,
         high_severity_threshold: float,
-        mongo: MongoConnector,
-        elastic: ElasticsearchConnector,
-        lake: DataLakeWriter,
-        feature_store: FeatureStore,
+        mongo: MongoConnector | None,
+        elastic: ElasticsearchConnector | None,
+        lake: DataLakeWriter | None,
+        feature_store: FeatureStore | None,
         feature_schema: str = "engineered",
         store_normal_predictions: bool = False,
         alert_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -89,20 +89,26 @@ class DecisionEngine:
 
         decision["decision_processing_time_ms"] = max((time.perf_counter() - started_at) * 1000.0, 0.0)
 
-        self.lake.write_raw(event)
-        self.lake.write_features({"flow_id": event.get("flow_id"), **features})
+        if self.lake is not None:
+            self.lake.write_raw(event)
+            self.lake.write_features({"flow_id": event.get("flow_id"), **features})
 
         flow_id = str(event.get("flow_id", "unknown"))
-        self.feature_store.put_online(flow_id, features)
-        self.feature_store.put_offline({"flow_id": flow_id, **features})
+        if self.feature_store is not None:
+            self.feature_store.put_online(flow_id, features)
+            self.feature_store.put_offline({"flow_id": flow_id, **features})
 
         if attack or self.store_normal_predictions:
-            self.mongo.write_prediction(decision)
-            self.elastic.write_event(decision)
+            if self.mongo is not None:
+                self.mongo.write_prediction(decision)
+            if self.elastic is not None:
+                self.elastic.write_event(decision)
 
         if attack:
-            self.mongo.write_attack(decision)
-            self.lake.write_attack(decision)
+            if self.mongo is not None:
+                self.mongo.write_attack(decision)
+            if self.lake is not None:
+                self.lake.write_attack(decision)
             if self.alert_callback is not None:
                 self.alert_callback(decision)
             logger.warning("Attack detected flow_id=%s score=%.4f", flow_id, score)

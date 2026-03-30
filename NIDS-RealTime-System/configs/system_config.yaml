@@ -33,6 +33,12 @@ decision_engine:
   attack_threshold: 0.75
   high_severity_threshold: 0.9
 
+storage:
+  enable_mongo: true
+  enable_elasticsearch: false
+  enable_data_lake: false
+  enable_feature_store: false
+
 mongodb:
   uri: mongodb://admin:password@localhost:27018/nids?authSource=admin
   database: nids
