@@ -388,13 +388,19 @@ function handlePrediction(data) {
 function addLog(data, prediction, animate = true) {
     const confidenceScore = extractConfidenceScore(data);
     const confidencePercent = confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0';
+    const features = data.features && typeof data.features === 'object' ? data.features : {};
+    const srcIp = data.src_ip ?? data.source_ip ?? features.src_ip ?? 'N/A';
+    const destIp = data.dest_ip ?? data.destination_ip ?? features.dest_ip ?? 'N/A';
+    const protocol = data.protocol ?? features.proto ?? 'TCP';
+    const ts = data.event_time || data.timestamp || Date.now();
+    const tsText = new Date(ts).toLocaleTimeString('vi-VN');
 
     const log = {
         id: data.id || data.flow_id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        timestamp: new Date().toLocaleTimeString('vi-VN'),
-        srcIp: data.src_ip || data.source_ip || 'N/A',
-        destIp: data.dest_ip || data.destination_ip || 'N/A',
-        protocol: data.protocol || 'TCP',
+        timestamp: tsText,
+        srcIp,
+        destIp,
+        protocol,
         label: prediction,
         confidence: confidencePercent
     };
@@ -593,12 +599,13 @@ function renderPredictionHistory(predictions) {
 
     const mapped = predictions.slice(0, CONFIG.maxLogs).map((item) => {
         const confidenceScore = extractConfidenceScore(item);
+        const features = item.features && typeof item.features === 'object' ? item.features : {};
         return {
             id: item.id || item.flow_id || item._received_at || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-            timestamp: new Date(item.event_time || item._received_at || Date.now()).toLocaleTimeString('vi-VN'),
-            srcIp: item.src_ip || item.source_ip || 'N/A',
-            destIp: item.dest_ip || item.destination_ip || 'N/A',
-            protocol: item.protocol || 'TCP',
+            timestamp: new Date(item.event_time || item.timestamp || item._received_at || Date.now()).toLocaleTimeString('vi-VN'),
+            srcIp: item.src_ip ?? item.source_ip ?? features.src_ip ?? 'N/A',
+            destIp: item.dest_ip ?? item.destination_ip ?? features.dest_ip ?? 'N/A',
+            protocol: item.protocol ?? features.proto ?? 'TCP',
             label: normalizePredictionLabel(item),
             confidence: confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0'
         };

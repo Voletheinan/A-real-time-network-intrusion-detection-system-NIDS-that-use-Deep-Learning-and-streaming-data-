@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, Iterable
 
 from pyflink.common import Time, Types
@@ -20,6 +22,7 @@ from pyflink.datastream.connectors.kafka import (
 from pyflink.datastream.functions import MapFunction, ProcessWindowFunction
 from pyflink.datastream.window import SlidingProcessingTimeWindows
 
+from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
 from ml.inference.client import InferenceClient
 from ml.model.features import FEATURE_COLUMNS
@@ -37,6 +40,16 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _as_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 class ParseJsonEvent(MapFunction):
@@ -74,6 +87,9 @@ class ParseJsonEvent(MapFunction):
 class SlidingFeatureEngineering(ProcessWindowFunction):
     """Build rolling features and preserve full feature vector for inference."""
 
+    def __init__(self, target_schema: str = "full"):
+        self.target_schema = target_schema
+
     def process(
         self,
         key: str,
@@ -101,6 +117,14 @@ class SlidingFeatureEngineering(ProcessWindowFunction):
                 col: _as_float(latest.get(col, 0.0))
                 for col in FEATURE_COLUMNS
             }
+            all_features = {
+                **full_feature_payload,
+                "packet_size": avg_packet_size,
+                "frequency": frequency,
+                "time_window": window_seconds,
+            }
+            normalized_features = FeatureSchema.convert_to_schema(all_features, self.target_schema)
+
             engineered = {
                 "ok": True,
                 "flow_id": latest.get("flow_id", key),
@@ -113,12 +137,7 @@ class SlidingFeatureEngineering(ProcessWindowFunction):
                 "window_start_ms": window_start,
                 "window_end_ms": window_end,
                 "event_count": len(rows),
-                "features": {
-                    **full_feature_payload,
-                    "packet_size": avg_packet_size,
-                    "frequency": frequency,
-                    "time_window": window_seconds,
-                },
+                "features": normalized_features,
             }
             return [engineered]
         except Exception as exc:
@@ -134,26 +153,235 @@ class SlidingFeatureEngineering(ProcessWindowFunction):
             ]
 
 
+class PerEventFeatureEngineering(MapFunction):
+    """Emit one feature record per input event for smoother real-time flow."""
+
+    def __init__(self, target_schema: str = "full"):
+        self.target_schema = target_schema
+
+    def map(self, event: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            packet_size = _as_float(
+                event.get("packet_size", _as_float(event.get("bytes_in")) + _as_float(event.get("bytes_out")))
+            )
+
+            full_feature_payload = {
+                col: _as_float(event.get(col, 0.0))
+                for col in FEATURE_COLUMNS
+            }
+            all_features = {
+                **full_feature_payload,
+                "packet_size": packet_size,
+                "frequency": 1.0,
+                "time_window": 1.0,
+            }
+            normalized_features = FeatureSchema.convert_to_schema(all_features, self.target_schema)
+
+            return {
+                "ok": True,
+                "flow_id": event.get("flow_id", "unknown-flow"),
+                "src_ip": event.get("src_ip", "0.0.0.0"),
+                "dest_ip": event.get("dest_ip", "0.0.0.0"),
+                "event_time": event.get("event_time", datetime.now(timezone.utc).isoformat()),
+                "packet_size": packet_size,
+                "frequency": 1.0,
+                "time_window_seconds": 1.0,
+                "window_start_ms": None,
+                "window_end_ms": None,
+                "event_count": 1,
+                "features": normalized_features,
+            }
+        except Exception as exc:
+            logger.exception("Per-event feature engineering failed")
+            return {
+                "ok": False,
+                "error_stage": "feature_engineering",
+                "error": str(exc),
+                "event_time": datetime.now(timezone.utc).isoformat(),
+            }
+
+
 class CallInferenceApi(MapFunction):
     """Call ML API and produce prediction payload with robust error handling."""
 
     def __init__(self, config_path: str | None = None):
         self.config_path = config_path
+        self.inference_mode = "api"
+        self.feature_schema = "full"
+        self.model = None
+        self.scaler = None
+        self.label_names: list[str] = []
+        self.benign_class_ids: set[int] = {0}
+        self.expected_num_features = len(FEATURE_COLUMNS)
         self.inference: InferenceClient | None = None
 
     def open(self, runtime_context) -> None:
         cfg = load_config(self.config_path)
         api_cfg = cfg.section("inference_api")
+        flink_cfg = cfg.section("flink")
+        model_cfg = cfg.section("model")
+
+        self.inference_mode = str(flink_cfg.get("inference_mode", "api")).strip().lower()
+        self.feature_schema = str(model_cfg.get("feature_schema", "full"))
+        self.expected_num_features = int(
+            model_cfg.get(
+                "expected_num_features",
+                3 if self.feature_schema == "engineered" else len(FEATURE_COLUMNS),
+            )
+        )
+
+        if self.inference_mode == "embedded":
+            import joblib
+            import tensorflow as tf
+
+            model_path = Path(model_cfg.get("active_model_path", "./ml/model_store/active_model.keras"))
+            scaler_path = Path(model_cfg.get("active_scaler_path", "./ml/model_store/active_scaler.joblib"))
+            metadata_path = Path(model_cfg.get("active_metadata_path", "./ml/model_store/active_metadata.json"))
+
+            if not model_path.exists() or not scaler_path.exists():
+                raise FileNotFoundError(
+                    f"Embedded inference requires local model/scaler files. model={model_path} scaler={scaler_path}"
+                )
+
+            self.model = tf.keras.models.load_model(model_path)
+            self.scaler = joblib.load(scaler_path)
+            self.label_names = []
+            self.benign_class_ids = {0}
+
+            if metadata_path.exists():
+                try:
+                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    labels = metadata.get("label_names", [])
+                    if isinstance(labels, list) and labels:
+                        self.label_names = [str(name) for name in labels]
+                        benign_candidates = {"benign", "normal", "normal traffic"}
+                        inferred_benign = {
+                            idx
+                            for idx, name in enumerate(self.label_names)
+                            if name.strip().lower() in benign_candidates
+                        }
+                        if inferred_benign:
+                            self.benign_class_ids = inferred_benign
+                except Exception:
+                    logger.warning("Embedded inference: failed to parse metadata labels")
+
+            logger.info(
+                "Embedded inference enabled | schema=%s | expected_features=%d",
+                self.feature_schema,
+                self.expected_num_features,
+            )
+            return
+
         self.inference = InferenceClient(
             base_url=api_cfg.get("base_url", "http://localhost:8000"),
             predict_endpoint=api_cfg.get("predict_endpoint", "/predict"),
             timeout=float(cfg.section("flink").get("inference_timeout_seconds", 3)),
         )
-        logger.info("Inference client initialized: %s", api_cfg.get("base_url", "http://localhost:8000"))
+        logger.info(
+            "API inference mode enabled | endpoint=%s",
+            api_cfg.get("base_url", "http://localhost:8000"),
+        )
+
+    def _predict_embedded(self, features: Dict[str, Any]) -> Dict[str, Any]:
+        import numpy as np
+
+        if self.model is None or self.scaler is None:
+            raise RuntimeError("Embedded model is not initialized")
+
+        FeatureSchema.validate_numeric(features, strict=True)
+        FeatureSchema.validate(features, self.feature_schema, strict=True)
+
+        ordered_feature_names = FeatureSchema.get_feature_list(self.feature_schema)
+        ordered = np.array(
+            [[float(features[col]) for col in ordered_feature_names]],
+            dtype=np.float32,
+        )
+
+        if ordered.shape[1] != self.expected_num_features:
+            raise ValueError(
+                f"Feature width mismatch: got={ordered.shape[1]} expected={self.expected_num_features}"
+            )
+
+        scaler_expected_dims = int(getattr(self.scaler, "n_features_in_", ordered.shape[1]))
+        if ordered.shape[1] != scaler_expected_dims:
+            raise ValueError(
+                f"Scaler width mismatch: got={ordered.shape[1]} expected={scaler_expected_dims}"
+            )
+
+        started = time.time()
+        scaled = self.scaler.transform(ordered)
+
+        input_shape = getattr(self.model, "input_shape", None)
+        if isinstance(input_shape, list):
+            input_shape = input_shape[0]
+
+        if isinstance(input_shape, tuple) and len(input_shape) == 3:
+            expected_timesteps = input_shape[1]
+            expected_features = input_shape[2]
+            n_features = scaled.shape[1]
+
+            if expected_timesteps == n_features and expected_features == 1:
+                tensor = scaled.reshape((scaled.shape[0], n_features, 1))
+            elif expected_timesteps == 1 and expected_features == n_features:
+                tensor = scaled.reshape((scaled.shape[0], 1, n_features))
+            else:
+                tensor = scaled.reshape((scaled.shape[0], 1, n_features))
+        else:
+            tensor = scaled.reshape((scaled.shape[0], 1, scaled.shape[1]))
+
+        probs = self.model.predict(tensor, verbose=0)[0]
+        cls = int(np.argmax(probs))
+
+        benign_prob = 0.0
+        if probs.shape[0] > 0 and self.benign_class_ids:
+            benign_prob = float(sum(float(probs[idx]) for idx in self.benign_class_ids if idx < probs.shape[0]))
+
+        if probs.shape[0] > 1:
+            attack_score = float(max(0.0, min(1.0, 1.0 - benign_prob)))
+        else:
+            attack_score = float(probs[0])
+
+        is_attack = cls not in self.benign_class_ids
+        predicted_label = (
+            self.label_names[cls]
+            if self.label_names and cls < len(self.label_names)
+            else ("attack" if is_attack else "normal")
+        )
+
+        return {
+            "predicted_label": predicted_label,
+            "class_id": cls,
+            "attack_score": attack_score,
+            "is_attack": is_attack,
+            "latency_ms": (time.time() - started) * 1000.0,
+        }
 
     def map(self, value: Dict[str, Any]) -> Dict[str, Any]:
         if not value.get("ok", False):
             return value
+
+        if self.inference_mode == "embedded":
+            try:
+                prediction = self._predict_embedded(value.get("features", {}))
+                return {
+                    "ok": True,
+                    "flow_id": value.get("flow_id"),
+                    "event_time": value.get("event_time"),
+                    "window_start_ms": value.get("window_start_ms"),
+                    "window_end_ms": value.get("window_end_ms"),
+                    "event_count": value.get("event_count"),
+                    "features": value.get("features", {}),
+                    "prediction": prediction,
+                }
+            except Exception as exc:
+                logger.exception("Embedded inference failed")
+                return {
+                    "ok": False,
+                    "error_stage": "inference",
+                    "error": str(exc),
+                    "event_time": datetime.now(timezone.utc).isoformat(),
+                    "payload": value,
+                }
 
         if self.inference is None:
             return {
@@ -209,12 +437,28 @@ def build_pipeline(config_path: str | None = None):
 
     bootstrap_servers = kafka_cfg.get("bootstrap_servers", ["localhost:9092"])
     raw_topic = kafka_cfg.get("raw_topic", "network-traffic-raw")
+    features_topic = kafka_cfg.get("features_topic", "network-traffic-features")
     prediction_topic = kafka_cfg.get("predictions_topic", "network-traffic-predictions")
     error_topic = kafka_cfg.get("error_topic", "network-traffic-errors")
+    inference_topology = str(flink_cfg.get("inference_topology", "external_worker")).strip().lower()
+    model_schema = str(cfg.section("model").get("feature_schema", "full"))
+    use_window_aggregation = _as_bool(flink_cfg.get("use_window_aggregation", True), default=True)
+    logger.info("Feature aggregation mode | use_window_aggregation=%s", use_window_aggregation)
 
     env = StreamExecutionEnvironment.get_execution_environment()
     env.set_parallelism(1)
-    env.enable_checkpointing(int(flink_cfg.get("checkpoint_interval_ms", 10000)))
+    enable_checkpointing = _as_bool(flink_cfg.get("enable_checkpointing", True), default=True)
+    checkpoint_interval_ms = int(flink_cfg.get("checkpoint_interval_ms", 10000))
+    if enable_checkpointing and checkpoint_interval_ms > 0:
+        env.enable_checkpointing(checkpoint_interval_ms)
+    env.set_buffer_timeout(int(flink_cfg.get("buffer_timeout_ms", 50)))
+
+    job_parameters = {
+        "python.fn-execution.bundle.size": str(int(flink_cfg.get("python_bundle_size", 10))),
+        "python.fn-execution.bundle.time": str(int(flink_cfg.get("python_bundle_time_ms", 100))),
+    }
+    env.get_config().set_global_job_parameters(job_parameters)
+
     env.add_jars("file:///opt/flink/lib/flink-sql-connector-kafka-3.2.0-1.19.jar")
 
     source = (
@@ -228,6 +472,7 @@ def build_pipeline(config_path: str | None = None):
     )
 
     prediction_sink = _build_kafka_sink(bootstrap_servers, prediction_topic)
+    feature_sink = _build_kafka_sink(bootstrap_servers, features_topic)
     parse_error_sink = _build_kafka_sink(bootstrap_servers, error_topic)
     inference_error_sink = _build_kafka_sink(bootstrap_servers, error_topic)
 
@@ -248,44 +493,72 @@ def build_pipeline(config_path: str | None = None):
         output_type=Types.PICKLED_BYTE_ARRAY(),
     )
 
-    feature_stream = (
-        valid_stream
-        .key_by(lambda e: f"{e.get('src_ip', '0.0.0.0')}:{e.get('dest_ip', '0.0.0.0')}:{e.get('dest_port', '0')}")
-        .window(
-            SlidingProcessingTimeWindows.of(
-                Time.seconds(int(flink_cfg.get("window_size_seconds", 30))),
-                Time.seconds(int(flink_cfg.get("slide_seconds", 10))),
+    if use_window_aggregation:
+        feature_stream = (
+            valid_stream
+            .key_by(lambda e: f"{e.get('src_ip', '0.0.0.0')}:{e.get('dest_ip', '0.0.0.0')}:{e.get('dest_port', '0')}")
+            .window(
+                SlidingProcessingTimeWindows.of(
+                    Time.seconds(int(flink_cfg.get("window_size_seconds", 30))),
+                    Time.seconds(int(flink_cfg.get("slide_seconds", 10))),
+                )
             )
+            .process(SlidingFeatureEngineering(target_schema=model_schema), output_type=Types.PICKLED_BYTE_ARRAY())
         )
-        .process(SlidingFeatureEngineering(), output_type=Types.PICKLED_BYTE_ARRAY())
-    )
+    else:
+        feature_stream = valid_stream.map(
+            PerEventFeatureEngineering(target_schema=model_schema),
+            output_type=Types.PICKLED_BYTE_ARRAY(),
+        )
 
-    inference_stream = feature_stream.map(
-        CallInferenceApi(config_path=config_path),
-        output_type=Types.PICKLED_BYTE_ARRAY(),
-    )
-
-    prediction_stream = inference_stream.filter(lambda x: x.get("ok", False))
+    feature_error_stream = feature_stream.filter(lambda x: not x.get("ok", False))
     (
-        prediction_stream
+        feature_error_stream
         .map(lambda x: json.dumps(x), output_type=Types.STRING())
-        .sink_to(prediction_sink)
-        .name("prediction-kafka-sink")
+        .sink_to(parse_error_sink)
+        .name("feature-error-kafka-sink")
     )
 
-    inference_error_stream = inference_stream.filter(lambda x: not x.get("ok", False))
-    (
-        inference_error_stream
-        .map(lambda x: json.dumps(x), output_type=Types.STRING())
-        .sink_to(inference_error_sink)
-        .name("inference-error-kafka-sink")
-    )
+    feature_ok_stream = feature_stream.filter(lambda x: x.get("ok", False))
+
+    if inference_topology == "external_worker":
+        (
+            feature_ok_stream
+            .map(lambda x: json.dumps(x), output_type=Types.STRING())
+            .sink_to(feature_sink)
+            .name("feature-kafka-sink")
+        )
+    else:
+        inference_stream = feature_ok_stream.map(
+            CallInferenceApi(config_path=config_path),
+            output_type=Types.PICKLED_BYTE_ARRAY(),
+        )
+
+        prediction_stream = inference_stream.filter(lambda x: x.get("ok", False))
+        (
+            prediction_stream
+            .map(lambda x: json.dumps(x), output_type=Types.STRING())
+            .sink_to(prediction_sink)
+            .name("prediction-kafka-sink")
+        )
+
+        inference_error_stream = inference_stream.filter(lambda x: not x.get("ok", False))
+        (
+            inference_error_stream
+            .map(lambda x: json.dumps(x), output_type=Types.STRING())
+            .sink_to(inference_error_sink)
+            .name("inference-error-kafka-sink")
+        )
 
     logger.info(
-        "Starting Flink NIDS job | source=%s | prediction=%s | error=%s",
+        "Starting Flink NIDS job | source=%s | features=%s | prediction=%s | error=%s | topology=%s | window_aggregation=%s | checkpointing=%s",
         raw_topic,
+        features_topic,
         prediction_topic,
         error_topic,
+        inference_topology,
+        use_window_aggregation,
+        enable_checkpointing,
     )
     env.execute("nids-event-driven-flink-job")
 

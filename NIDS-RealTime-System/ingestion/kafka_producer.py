@@ -24,13 +24,19 @@ def build_partition_key(event: Dict[str, object]) -> str:
     return f"{event.get('src_ip')}:{event.get('dest_ip')}:{event.get('dest_port')}"
 
 
-def create_producer(bootstrap_servers: list[str], acks: str) -> KafkaProducer:
+def create_producer(
+    bootstrap_servers: list[str],
+    acks: str,
+    linger_ms: int,
+    batch_size: int,
+    compression_type: str | None,
+) -> KafkaProducer:
     return KafkaProducer(
         bootstrap_servers=bootstrap_servers,
         acks=acks,
-        linger_ms=10,
-        batch_size=32768,
-        compression_type="gzip",
+        linger_ms=linger_ms,
+        batch_size=batch_size,
+        compression_type=compression_type,
         key_serializer=lambda k: k.encode("utf-8"),
         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
     )
@@ -40,9 +46,17 @@ def run(config_path: str | None, rate: float, count: int, malicious_ratio: float
     config = load_config(config_path)
     kafka_cfg = config.section("kafka")
 
+    linger_ms = int(kafka_cfg.get("producer_linger_ms", 0))
+    batch_size = int(kafka_cfg.get("producer_batch_size", 4096))
+    compression = str(kafka_cfg.get("producer_compression", "none")).lower()
+    compression_type = None if compression in {"none", "", "null"} else compression
+
     producer = create_producer(
         bootstrap_servers=kafka_cfg.get("bootstrap_servers", ["localhost:9092"]),
         acks=kafka_cfg.get("producer_acks", "all"),
+        linger_ms=linger_ms,
+        batch_size=batch_size,
+        compression_type=compression_type,
     )
     topic = kafka_cfg.get("raw_topic", "network-traffic-raw")
 
@@ -53,7 +67,14 @@ def run(config_path: str | None, rate: float, count: int, malicious_ratio: float
     sent = 0
     started = time.time()
 
+    next_emit = time.perf_counter()
+
     for event in simulator.generate(count=count):
+        now = time.perf_counter()
+        sleep_for = next_emit - now
+        if sleep_for > 0:
+            time.sleep(sleep_for)
+
         key = build_partition_key(event)
         producer.send(topic, key=key, value=event)
         sent += 1
@@ -62,7 +83,7 @@ def run(config_path: str | None, rate: float, count: int, malicious_ratio: float
             elapsed = max(time.time() - started, 0.001)
             logger.info("Sent=%d throughput=%.2f msg/s", sent, sent / elapsed)
 
-        time.sleep(interval)
+        next_emit += interval
 
     producer.flush()
     producer.close()

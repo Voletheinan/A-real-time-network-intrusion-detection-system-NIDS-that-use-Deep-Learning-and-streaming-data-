@@ -77,15 +77,34 @@ Prediction Consumer + Decision Engine
 
 Tac dung: dam bao phat hien nhanh, co kha nang mo rong, de truy vet sau su co.
 
+Luu y quan trong o buoc 3:
+
+- Neu moi ban tin deu goi HTTP API inference, do tre tong se tang nhanh khi luu luong cao.
+- Day la diem de gay that co chai (high latency va backpressure trong Flink).
+
+Huong toi uu de trien khai thuc te:
+
+1. Uu tien `Model Embedded`: nhung model vao Flink TaskManager (khi model vua phai, RAM/CPU dap ung).
+2. Neu model nang: dung `Inference Service` rieng nhung goi theo micro-batch/asynchronous thay vi tung ban tin.
+3. Co co che fallback: API down thi day qua error topic va canh bao van hanh.
+
 ## 5. Luong continuous learning (offline + online)
 
 1. `continuous_learning.py` theo doi so luong/tinh chat mau tan cong moi.
-2. Khi dat nguong, goi `pipeline/retrain_pipeline.py` de tao bo du lieu retrain.
-3. Model candidate duoc train va log len MLflow (metric, artifact, metadata).
-4. Neu model moi tot hon active model (theo metric), he thong promote model.
-5. Inference API reload model moi ma khong can thay doi luong stream.
+2. Data Labeling/Ground Truth: xac dinh nhan dung cho du lieu moi truoc khi retrain.
+3. Khi dat nguong, goi `pipeline/retrain_pipeline.py` de tao bo du lieu retrain.
+4. Model candidate duoc train va log len MLflow (metric, artifact, metadata).
+5. Neu model moi tot hon active model (theo metric), he thong promote model.
+6. Inference API reload model moi ma khong can thay doi luong stream.
 
 Tac dung: model duoc cap nhat theo data moi, giam model drift theo thoi gian.
+
+Chi tiet buoc Data Labeling/Ground Truth:
+
+- Human-in-the-loop: analyst xac nhan mot phan alert quan trong (mau dai dien).
+- Automatic labeling: doi chieu signature/rule co san (IDS rules, IOC, blacklist, behavioral rule).
+- Chi dua mau da gan nhan vao retrain de tranh hoc sai (label noise).
+- Luu nguon nhan, do tin cay, va thoi diem gan nhan de audit ve sau.
 
 ## 6. Cong nghe su dung theo tung lop
 
@@ -118,6 +137,11 @@ Tac dung: model duoc cap nhat theo data moi, giam model drift theo thoi gian.
 - Dap ung dong thoi yeu cau real-time va hoc lien tuc.
 - De scale theo tung thanh phan (Kafka partition, Flink task slots, service replicas).
 - De bao tri vi tung module co trach nhiem doc lap, cau hinh tap trung.
+
+Dieu kien de kien truc van hanh on dinh:
+
+- Online path phai tranh goi blocking per-event den inference API.
+- Offline path phai co ground truth ro rang truoc retrain.
 
 ## 9. File/thu muc can xem nhanh khi onboarding
 

@@ -136,6 +136,9 @@ class PredictionConsumer:
         else:
             logger.info("Dashboard integration disabled (NIDS_DASHBOARD_URL not set)")
 
+        self._last_status_push_ts = 0.0
+        self._status_push_interval_sec = 10.0
+
         # Kafka Consumer
         self.consumer = None
         self._init_consumer()
@@ -193,6 +196,16 @@ class PredictionConsumer:
         if not self.dashboard_url:
             return
 
+        src_ip_raw = decision.get("src_ip")
+        if src_ip_raw is None and isinstance(features, dict):
+            src_ip_raw = features.get("src_ip")
+
+        dest_ip_raw = decision.get("dest_ip")
+        if dest_ip_raw is None and isinstance(features, dict):
+            dest_ip_raw = features.get("dest_ip")
+
+        protocol_raw = features.get("proto") if isinstance(features, dict) else None
+
         dashboard_payload = {
             "flow_id": decision.get("flow_id"),
             "predicted_label": prediction_result.get("predicted_label"),
@@ -202,6 +215,12 @@ class PredictionConsumer:
             "is_attack": prediction_result.get("is_attack", False),
             "severity": decision.get("severity", "normal"),
             "event_time": decision.get("event_time"),
+            "timestamp": decision.get("event_time"),
+            "src_ip": str(src_ip_raw) if src_ip_raw is not None else None,
+            "source_ip": str(src_ip_raw) if src_ip_raw is not None else None,
+            "dest_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
+            "destination_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
+            "protocol": str(protocol_raw) if protocol_raw is not None else None,
             "features": features,
         }
 
@@ -228,6 +247,41 @@ class PredictionConsumer:
                 self._last_dashboard_warning_ts = now
 
             self._dashboard_available = False
+
+    def _push_system_status(
+        self,
+        *,
+        kafka: bool | None = None,
+        model: bool | None = None,
+        mongodb: bool | None = None,
+        consumer: bool | None = None,
+        force: bool = False,
+    ) -> None:
+        """Push runtime status to dashboard at a throttled cadence."""
+        if not self.dashboard_url:
+            return
+
+        now = time.time()
+        if not force and (now - self._last_status_push_ts) < self._status_push_interval_sec:
+            return
+
+        payload = {
+            "kafka": self.consumer is not None if kafka is None else bool(kafka),
+            "model": False if model is None else bool(model),
+            "mongodb": self.enable_mongo if mongodb is None else bool(mongodb),
+            "consumer": True if consumer is None else bool(consumer),
+        }
+
+        try:
+            response = requests.post(
+                f"{self.dashboard_url}/api/system-status",
+                json=payload,
+                timeout=3,
+            )
+            response.raise_for_status()
+            self._last_status_push_ts = now
+        except RequestException as exc:
+            logger.debug("Failed to push system status to dashboard: %s", exc)
 
     def process_prediction(self, prediction: Dict[str, Any]) -> bool:
         """Process a single prediction through DecisionEngine.
@@ -266,6 +320,8 @@ class PredictionConsumer:
                 "window_start_ms": prediction.get("window_start_ms"),
                 "window_end_ms": prediction.get("window_end_ms"),
                 "event_count": prediction.get("event_count"),
+                "src_ip": prediction.get("src_ip") or normalized_features.get("src_ip"),
+                "dest_ip": prediction.get("dest_ip") or normalized_features.get("dest_ip"),
                 "features": normalized_features,
                 "inference_latency_ms": prediction.get("prediction", {}).get("latency_ms", 0),
             }
@@ -286,6 +342,12 @@ class PredictionConsumer:
             )
 
             self._push_to_dashboard(decision, prediction_result, normalized_features)
+            self._push_system_status(
+                kafka=True,
+                model=True,
+                mongodb=self.enable_mongo,
+                consumer=True,
+            )
 
             return True
 
@@ -302,6 +364,13 @@ class PredictionConsumer:
             self.predictions_topic,
             self.engine.attack_threshold,
             self.engine.high_severity_threshold,
+        )
+        self._push_system_status(
+            kafka=self.consumer is not None,
+            model=False,
+            mongodb=self.enable_mongo,
+            consumer=True,
+            force=True,
         )
 
         try:
@@ -336,6 +405,13 @@ class PredictionConsumer:
             logger.exception("Fatal error in consumer loop")
             raise
         finally:
+            self._push_system_status(
+                kafka=False,
+                model=False,
+                mongodb=self.enable_mongo,
+                consumer=False,
+                force=True,
+            )
             if self.consumer:
                 self.consumer.close()
             logger.info(

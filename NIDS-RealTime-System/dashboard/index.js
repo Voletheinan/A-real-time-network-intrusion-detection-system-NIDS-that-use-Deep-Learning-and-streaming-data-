@@ -96,8 +96,22 @@ function updateStatsFromPrediction(prediction) {
 }
 
 function storeRecentPrediction(prediction, normalizedLabel) {
-    const entry = {
+    const features = prediction.features && typeof prediction.features === 'object'
+        ? prediction.features
+        : {};
+
+    const enrichedPrediction = {
         ...prediction,
+        event_time: prediction.event_time || prediction.timestamp || null,
+        src_ip: prediction.src_ip || prediction.source_ip || features.src_ip || null,
+        source_ip: prediction.source_ip || prediction.src_ip || features.src_ip || null,
+        dest_ip: prediction.dest_ip || prediction.destination_ip || features.dest_ip || null,
+        destination_ip: prediction.destination_ip || prediction.dest_ip || features.dest_ip || null,
+        protocol: prediction.protocol || features.proto || 'TCP'
+    };
+
+    const entry = {
+        ...enrichedPrediction,
         normalized_label: normalizedLabel,
         _received_at: Date.now()
     };
@@ -106,6 +120,8 @@ function storeRecentPrediction(prediction, normalizedLabel) {
     if (dashboardState.recentPredictions.length > 200) {
         dashboardState.recentPredictions.pop();
     }
+
+    return entry;
 }
 
 io.on('connection', (socket) => {
@@ -137,13 +153,20 @@ app.set('dashboardState', dashboardState);
 app.post('/api/prediction', (req, res) => {
     const prediction = req.body;
     const normalizedLabel = updateStatsFromPrediction(prediction);
-    storeRecentPrediction(prediction, normalizedLabel);
+    const enriched = storeRecentPrediction(prediction, normalizedLabel);
+
+    // Live predictions imply Kafka -> model -> consumer path is operational.
+    dashboardState.systemStatus.kafka = true;
+    dashboardState.systemStatus.model = true;
+    dashboardState.systemStatus.consumer = true;
+    dashboardState.systemStatus.mongodb = true;
     
     // Broadcast to all dashboard clients
     io.emit('prediction', {
-        ...prediction,
+        ...enriched,
         normalized_label: normalizedLabel
     });
+    io.emit('system-status', dashboardState.systemStatus);
     
     res.json({ success: true });
 });
@@ -155,13 +178,20 @@ app.post('/api/predictions/batch', (req, res) => {
     if (Array.isArray(predictions)) {
         predictions.forEach(prediction => {
             const normalizedLabel = updateStatsFromPrediction(prediction);
-            storeRecentPrediction(prediction, normalizedLabel);
+            const enriched = storeRecentPrediction(prediction, normalizedLabel);
+
+            dashboardState.systemStatus.kafka = true;
+            dashboardState.systemStatus.model = true;
+            dashboardState.systemStatus.consumer = true;
+            dashboardState.systemStatus.mongodb = true;
             
             io.emit('prediction', {
-                ...prediction,
+                ...enriched,
                 normalized_label: normalizedLabel
             });
         });
+
+        io.emit('system-status', dashboardState.systemStatus);
     }
     
     res.json({ success: true, count: predictions?.length || 0 });

@@ -16,6 +16,7 @@ from pydantic import BaseModel, field_validator
 
 from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
+from ml.model.features import FEATURE_COLUMNS
 
 
 logging.basicConfig(

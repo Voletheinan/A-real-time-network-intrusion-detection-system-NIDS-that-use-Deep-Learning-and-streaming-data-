@@ -251,6 +251,26 @@ services:
       - nids-network
 
   # Prediction consumer for decision engine
+  inference-worker:
+    image: nids-app:local
+    container_name: nids-inference-worker
+    command: python -m orchestration.async_inference_worker --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_INFERENCE_BASE_URL: http://inference-api:8000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      inference-api:
+        condition: service_started
+      flink-pipeline:
+        condition: service_started
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
+  # Prediction consumer for decision engine
   prediction-consumer:
     image: nids-app:local
     container_name: nids-prediction-consumer
@@ -272,7 +292,7 @@ services:
         condition: service_healthy
       dashboard:
         condition: service_healthy
-      flink-pipeline:
+      inference-worker:
         condition: service_started
     volumes:
       - ..:/app

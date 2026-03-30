@@ -56,16 +56,30 @@ def loop(config_path: str | None = None) -> None:
 
     interval_minutes = int(train_cfg.get("retrain_interval_minutes", 30))
     min_samples = int(train_cfg.get("min_attack_samples", 200))
+    require_ground_truth = bool(train_cfg.get("require_ground_truth_for_retrain", True))
+    min_auto_label_confidence = float(cfg.section("labeling").get("auto_signature_min_confidence", 0.8))
 
-    logger.info("Starting continuous-learning loop interval=%s min samples=%s", interval_minutes, min_samples)
+    logger.info(
+        "Starting continuous-learning loop interval=%s min samples=%s require_ground_truth=%s",
+        interval_minutes,
+        min_samples,
+        require_ground_truth,
+    )
 
     last_check = datetime.now(timezone.utc) - timedelta(minutes=interval_minutes)
 
     while True:
         try:
             now = datetime.now(timezone.utc)
-            attacks = mongo.count_attacks_since(last_check.isoformat())
-            logger.info("Attack samples since %s: %d", last_check.isoformat(), attacks)
+            if require_ground_truth:
+                attacks = mongo.count_training_ready_attacks_since(
+                    last_check.isoformat(),
+                    min_auto_confidence=min_auto_label_confidence,
+                )
+                logger.info("Training-ready attack samples since %s: %d", last_check.isoformat(), attacks)
+            else:
+                attacks = mongo.count_attacks_since(last_check.isoformat())
+                logger.info("Attack samples since %s: %d", last_check.isoformat(), attacks)
 
             if attacks >= min_samples:
                 logger.warning("Retrain triggered with %d attack samples", attacks)
