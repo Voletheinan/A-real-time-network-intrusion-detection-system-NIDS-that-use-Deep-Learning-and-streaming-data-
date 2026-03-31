@@ -203,6 +203,9 @@ services:
       NIDS_MODEL_ACTIVE_PATH: /app/ml/model_store/active_model.keras
       NIDS_MODEL_SCALER_PATH: /app/ml/model_store/active_scaler.joblib
       NIDS_MODEL_METADATA_PATH: /app/ml/model_store/active_metadata.json
+      NIDS_MODEL_SEED_PATH: /bootstrap/seed_model.keras
+      NIDS_MODEL_SEED_SCALER_PATH: /bootstrap/seed_scaler.joblib
+      NIDS_MODEL_SEED_METADATA_PATH: /bootstrap/seed_metadata.json
     depends_on:
       mongodb:
         condition: service_healthy
@@ -214,9 +217,9 @@ services:
       - "8000:8000"
     volumes:
       - ..:/app
-      - ../../Data/models/cnn_lstm_luflow.keras:/app/ml/model_store/active_model.keras:ro
-      - ../../processed_data/standard_scaler.joblib:/app/ml/model_store/active_scaler.joblib:ro
-      - ../../Data/models/model_metadata.json:/app/ml/model_store/active_metadata.json:ro
+      - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
+      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
     networks:
       - nids-network
 
@@ -234,6 +237,9 @@ services:
       NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
       NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
       NIDS_REDIS_URL: redis://redis:6379/0
+      NIDS_MODEL_SEED_PATH: /bootstrap/seed_model.keras
+      NIDS_MODEL_SEED_SCALER_PATH: /bootstrap/seed_scaler.joblib
+      NIDS_MODEL_SEED_METADATA_PATH: /bootstrap/seed_metadata.json
     depends_on:
       kafka:
         condition: service_healthy
@@ -304,10 +310,13 @@ services:
     image: nids-app:local
     container_name: nids-traffic-producer
     command: >
-      /bin/sh -c "while true; do
-      python -m ingestion.kafka_producer --config /app/configs/system_config.yaml --rate 10 --count 1200 --malicious-ratio 0.25;
-      sleep 1;
-      done"
+      python -m ingestion.kafka_producer
+      --config /app/configs/system_config.yaml
+      --mode random
+      --min-rate 1
+      --max-rate 20
+      --count 0
+      --malicious-ratio 0.25
     environment:
       NIDS_KAFKA_BOOTSTRAP: kafka:29092
     depends_on:
@@ -315,6 +324,9 @@ services:
         condition: service_healthy
     volumes:
       - ..:/app
+      - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
+      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
     networks:
       - nids-network
 

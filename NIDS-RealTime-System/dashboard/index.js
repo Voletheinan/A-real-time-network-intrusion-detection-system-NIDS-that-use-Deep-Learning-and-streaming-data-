@@ -77,11 +77,13 @@ function normalizePredictionLabel(rawLabel) {
     return label;
 }
 
-function updateStatsFromPrediction(prediction) {
-    const label = normalizePredictionLabel(
+function getPredictionLabel(prediction) {
+    return normalizePredictionLabel(
         prediction.class_name || prediction.prediction || prediction.predicted_label
     );
+}
 
+function updateStatsFromPrediction(label) {
     dashboardState.stats.total++;
     if (label === 'benign') {
         dashboardState.stats.benign++;
@@ -109,19 +111,40 @@ function storeRecentPrediction(prediction, normalizedLabel) {
         destination_ip: prediction.destination_ip || prediction.dest_ip || features.dest_ip || null,
         protocol: prediction.protocol || features.proto || 'TCP'
     };
+    const dedupeKey = String(
+        enrichedPrediction.idempotency_key ||
+        [
+            enrichedPrediction.flow_id || '',
+            enrichedPrediction.event_time || '',
+            enrichedPrediction.predicted_label || enrichedPrediction.class_name || '',
+            enrichedPrediction.attack_score ?? enrichedPrediction.confidence ?? '',
+            enrichedPrediction.src_ip || '',
+            enrichedPrediction.dest_ip || ''
+        ].join('|')
+    );
 
     const entry = {
         ...enrichedPrediction,
         normalized_label: normalizedLabel,
-        _received_at: Date.now()
+        _received_at: Date.now(),
+        _dedupe_key: dedupeKey
     };
+
+    const existingIndex = dashboardState.recentPredictions.findIndex(
+        (item) => item._dedupe_key === dedupeKey
+    );
+    if (existingIndex !== -1) {
+        dashboardState.recentPredictions.splice(existingIndex, 1);
+        dashboardState.recentPredictions.unshift(entry);
+        return { entry, isDuplicate: true };
+    }
 
     dashboardState.recentPredictions.unshift(entry);
     if (dashboardState.recentPredictions.length > 200) {
         dashboardState.recentPredictions.pop();
     }
 
-    return entry;
+    return { entry, isDuplicate: false };
 }
 
 io.on('connection', (socket) => {
@@ -152,8 +175,14 @@ app.set('dashboardState', dashboardState);
 // Receive predictions from AI Consumer
 app.post('/api/prediction', (req, res) => {
     const prediction = req.body;
-    const normalizedLabel = updateStatsFromPrediction(prediction);
-    const enriched = storeRecentPrediction(prediction, normalizedLabel);
+    const normalizedLabel = getPredictionLabel(prediction);
+    const { entry: enriched, isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+
+    if (isDuplicate) {
+        return res.json({ success: true, duplicate: true });
+    }
+
+    updateStatsFromPrediction(normalizedLabel);
 
     // Live predictions imply Kafka -> model -> consumer path is operational.
     dashboardState.systemStatus.kafka = true;
@@ -177,8 +206,14 @@ app.post('/api/predictions/batch', (req, res) => {
     
     if (Array.isArray(predictions)) {
         predictions.forEach(prediction => {
-            const normalizedLabel = updateStatsFromPrediction(prediction);
-            const enriched = storeRecentPrediction(prediction, normalizedLabel);
+            const normalizedLabel = getPredictionLabel(prediction);
+            const { entry: enriched, isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+
+            if (isDuplicate) {
+                return;
+            }
+
+            updateStatsFromPrediction(normalizedLabel);
 
             dashboardState.systemStatus.kafka = true;
             dashboardState.systemStatus.model = true;
@@ -254,8 +289,13 @@ app.post('/api/attack-simulation', (req, res) => {
             simulated: true
         };
         
-        const normalizedLabel = updateStatsFromPrediction(prediction);
-        storeRecentPrediction(prediction, normalizedLabel);
+        const normalizedLabel = getPredictionLabel(prediction);
+        const { isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+        if (isDuplicate) {
+            continue;
+        }
+
+        updateStatsFromPrediction(normalizedLabel);
         
         io.emit('prediction', {
             ...prediction,

@@ -49,6 +49,13 @@ class DecisionEngine:
         score = float(prediction.get("attack_score", 0.0))
         attack = score >= self.attack_threshold
         now_iso = datetime.now(timezone.utc).isoformat()
+        raw_truth_label = event.get("ground_truth_label")
+        raw_truth_label_name = event.get("ground_truth_label_name")
+        ground_truth_available = raw_truth_label in {0, 1}
+        training_label = int(raw_truth_label) if ground_truth_available else (1 if attack else 0)
+        label_source = "ground_truth_stream" if ground_truth_available else "model_inference"
+        label_status = "ground_truth" if ground_truth_available else "pending_review"
+        label_confidence = 1.0 if ground_truth_available else (score if attack else (1.0 - score))
 
         idempotency_key = hashlib.sha256(
             json.dumps(
@@ -81,10 +88,12 @@ class DecisionEngine:
             "attack_score": score,
             "predicted_label": prediction.get("predicted_label", "unknown"),
             "is_attack": attack,
-            "label": 1 if attack else 0,
-            "label_source": "model_inference",
-            "label_status": "pending_review",
-            "label_confidence": score if attack else (1.0 - score),
+            "label": training_label,
+            "label_source": label_source,
+            "label_status": label_status,
+            "label_confidence": label_confidence,
+            "ground_truth_label": training_label if ground_truth_available else None,
+            "ground_truth_label_name": raw_truth_label_name if ground_truth_available else None,
             "severity": self._severity(score) if attack else "normal",
             "decision_processing_time_ms": 0.0,
             "e2e_latency_ms": e2e_latency_ms,
@@ -102,7 +111,7 @@ class DecisionEngine:
             self.feature_store.put_online(flow_id, features)
             self.feature_store.put_offline({"flow_id": flow_id, **features})
 
-        if attack or self.store_normal_predictions:
+        if attack or self.store_normal_predictions or ground_truth_available:
             if self.mongo is not None:
                 self.mongo.write_prediction(decision)
             if self.elastic is not None:

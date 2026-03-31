@@ -46,29 +46,36 @@ class MongoConnector:
         self,
         timestamp_iso: str,
         *,
+        require_ground_truth: bool = True,
         min_auto_confidence: float = 0.8,
     ) -> int:
         """Count attack samples suitable for retraining.
 
         Training-ready means either:
         - human confirmed ground-truth attack label, or
-        - auto-signature attack label with confidence above threshold.
+        - auto-signature attack label with confidence above threshold when
+          ground truth is not strictly required.
         """
-        query = {
-            "event_time": {"$gte": timestamp_iso},
-            "$or": [
-                {
-                    "label": 1,
-                    "label_status": {"$in": ["confirmed_human", "ground_truth"]},
-                },
+        label_filters = [
+            {
+                "label": 1,
+                "label_status": {"$in": ["confirmed_human", "ground_truth"]},
+            }
+        ]
+        if not require_ground_truth:
+            label_filters.append(
                 {
                     "label": 1,
                     "label_source": "auto_signature",
                     "label_confidence": {"$gte": float(min_auto_confidence)},
-                },
-            ],
+                }
+            )
+
+        query = {
+            "event_time": {"$gte": timestamp_iso},
+            "$or": label_filters,
         }
-        return self.attacks_collection.count_documents(query)
+        return self.predictions_collection.count_documents(query)
 
     def apply_human_label(
         self,

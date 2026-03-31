@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import logging
 import time
@@ -24,6 +25,7 @@ from pyflink.datastream.window import SlidingProcessingTimeWindows
 
 from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
+from ml.inference.artifacts import ensure_active_model_artifacts
 from ml.inference.client import InferenceClient
 from ml.model.features import FEATURE_COLUMNS
 
@@ -52,6 +54,46 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _as_ip_number(value: Any, default: float = 0.0) -> float:
+    try:
+        if isinstance(value, str) and value.strip():
+            return float(int(ipaddress.ip_address(value.strip())))
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_protocol_number(value: Any, default: float = 0.0) -> float:
+    protocol_map = {
+        "icmp": 1.0,
+        "tcp": 6.0,
+        "udp": 17.0,
+    }
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in protocol_map:
+            return protocol_map[normalized]
+    return _as_float(value, default)
+
+
+def _normalize_truth_label(label_value: Any, label_name: Any) -> tuple[int | None, str | None]:
+    if label_value is None and label_name is None:
+        return None, None
+
+    label_text = str(label_name if label_name is not None else label_value).strip().lower()
+    if not label_text:
+        numeric_label = int(_as_float(label_value, 0.0))
+        if numeric_label in {0, 1}:
+            return numeric_label, "attack" if numeric_label == 1 else "normal"
+        return None, None
+
+    if label_text in {"0", "benign", "normal", "normal traffic"}:
+        return 0, "normal"
+    if label_text == "outlier":
+        return 1, "outlier"
+    return 1, label_text
+
+
 class ParseJsonEvent(MapFunction):
     """Safe JSON parser with structured error output."""
 
@@ -62,14 +104,22 @@ class ParseJsonEvent(MapFunction):
                 raise ValueError("Incoming message must be a JSON object")
 
             event["flow_id"] = str(event.get("flow_id", "unknown-flow"))
-            event["src_ip"] = str(event.get("src_ip", "0.0.0.0"))
-            event["dest_ip"] = str(event.get("dest_ip", "0.0.0.0"))
-            event["dest_port"] = str(int(_as_float(event.get("dest_port", 0))))
+            event["src_ip"] = _as_ip_number(event.get("src_ip", 0.0))
+            event["dest_ip"] = _as_ip_number(event.get("dest_ip", 0.0))
+            event["src_port"] = _as_float(event.get("src_port", 0.0))
+            event["dest_port"] = _as_float(event.get("dest_port", 0.0))
+            event["proto"] = _as_protocol_number(event.get("proto", 0.0))
             event["bytes_in"] = _as_float(event.get("bytes_in"))
             event["bytes_out"] = _as_float(event.get("bytes_out"))
             event["packet_size"] = _as_float(
                 event.get("packet_size", event["bytes_in"] + event["bytes_out"])
             )
+            truth_label, truth_label_name = _normalize_truth_label(
+                event.get("label"),
+                event.get("label_name"),
+            )
+            event["ground_truth_label"] = truth_label
+            event["ground_truth_label_name"] = truth_label_name
             event["event_time"] = event.get("event_time", datetime.now(timezone.utc).isoformat())
 
             return {"ok": True, "data": event}
@@ -113,6 +163,22 @@ class SlidingFeatureEngineering(ProcessWindowFunction):
             frequency = len(rows) / window_seconds
 
             latest = rows[-1]
+            window_truth_labels = [
+                _normalize_truth_label(row.get("ground_truth_label", row.get("label")), row.get("ground_truth_label_name", row.get("label_name")))
+                for row in rows
+            ]
+            positive_truth_names = [name for label, name in window_truth_labels if label == 1 and name]
+            truth_attack_present = any(label == 1 for label, _ in window_truth_labels)
+            truth_benign_present = any(label == 0 for label, _ in window_truth_labels)
+            if truth_attack_present:
+                ground_truth_label = 1
+                ground_truth_label_name = positive_truth_names[-1] if positive_truth_names else "attack"
+            elif truth_benign_present:
+                ground_truth_label = 0
+                ground_truth_label_name = "normal"
+            else:
+                ground_truth_label = None
+                ground_truth_label_name = None
             full_feature_payload = {
                 col: _as_float(latest.get(col, 0.0))
                 for col in FEATURE_COLUMNS
@@ -138,6 +204,8 @@ class SlidingFeatureEngineering(ProcessWindowFunction):
                 "window_end_ms": window_end,
                 "event_count": len(rows),
                 "features": normalized_features,
+                "ground_truth_label": ground_truth_label,
+                "ground_truth_label_name": ground_truth_label_name,
             }
             return [engineered]
         except Exception as exc:
@@ -190,6 +258,8 @@ class PerEventFeatureEngineering(MapFunction):
                 "window_end_ms": None,
                 "event_count": 1,
                 "features": normalized_features,
+                "ground_truth_label": event.get("ground_truth_label"),
+                "ground_truth_label_name": event.get("ground_truth_label_name"),
             }
         except Exception as exc:
             logger.exception("Per-event feature engineering failed")
@@ -208,6 +278,7 @@ class CallInferenceApi(MapFunction):
         self.config_path = config_path
         self.inference_mode = "api"
         self.feature_schema = "full"
+        self.feature_columns = FeatureSchema.get_feature_list("full")
         self.model = None
         self.scaler = None
         self.label_names: list[str] = []
@@ -223,6 +294,7 @@ class CallInferenceApi(MapFunction):
 
         self.inference_mode = str(flink_cfg.get("inference_mode", "api")).strip().lower()
         self.feature_schema = str(model_cfg.get("feature_schema", "full"))
+        self.feature_columns = FeatureSchema.get_feature_list(self.feature_schema)
         self.expected_num_features = int(
             model_cfg.get(
                 "expected_num_features",
@@ -234,14 +306,10 @@ class CallInferenceApi(MapFunction):
             import joblib
             import tensorflow as tf
 
-            model_path = Path(model_cfg.get("active_model_path", "./ml/model_store/active_model.keras"))
-            scaler_path = Path(model_cfg.get("active_scaler_path", "./ml/model_store/active_scaler.joblib"))
-            metadata_path = Path(model_cfg.get("active_metadata_path", "./ml/model_store/active_metadata.json"))
-
-            if not model_path.exists() or not scaler_path.exists():
-                raise FileNotFoundError(
-                    f"Embedded inference requires local model/scaler files. model={model_path} scaler={scaler_path}"
-                )
+            artifact_paths = ensure_active_model_artifacts(model_cfg)
+            model_path = artifact_paths["active_model"]
+            scaler_path = artifact_paths["active_scaler"]
+            metadata_path = artifact_paths["active_metadata"]
 
             self.model = tf.keras.models.load_model(model_path)
             self.scaler = joblib.load(scaler_path)
@@ -251,9 +319,30 @@ class CallInferenceApi(MapFunction):
             if metadata_path.exists():
                 try:
                     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                    labels = metadata.get("label_names", [])
+                    metadata_model = metadata.get("model", {})
+                    metadata_labels = metadata.get("labels", {})
+
+                    metadata_schema = metadata_model.get("feature_schema", metadata.get("feature_schema"))
+                    if metadata_schema in {"engineered", "full"}:
+                        self.feature_schema = str(metadata_schema)
+
+                    metadata_feature_columns = metadata_model.get(
+                        "feature_columns",
+                        metadata.get("feature_cols", []),
+                    )
+                    if isinstance(metadata_feature_columns, list) and metadata_feature_columns:
+                        self.feature_columns = [str(name) for name in metadata_feature_columns]
+                        self.expected_num_features = len(metadata_feature_columns)
+                    else:
+                        self.feature_columns = FeatureSchema.get_feature_list(self.feature_schema)
+
+                    labels = metadata_labels.get("label_names", metadata.get("label_names", []))
                     if isinstance(labels, list) and labels:
                         self.label_names = [str(name) for name in labels]
+                    benign_ids = metadata_labels.get("benign_class_ids", metadata.get("benign_class_ids", []))
+                    if isinstance(benign_ids, list) and benign_ids:
+                        self.benign_class_ids = {int(idx) for idx in benign_ids}
+                    if not self.benign_class_ids:
                         benign_candidates = {"benign", "normal", "normal traffic"}
                         inferred_benign = {
                             idx
@@ -291,7 +380,7 @@ class CallInferenceApi(MapFunction):
         FeatureSchema.validate_numeric(features, strict=True)
         FeatureSchema.validate(features, self.feature_schema, strict=True)
 
-        ordered_feature_names = FeatureSchema.get_feature_list(self.feature_schema)
+        ordered_feature_names = self.feature_columns
         ordered = np.array(
             [[float(features[col]) for col in ordered_feature_names]],
             dtype=np.float32,
@@ -371,6 +460,8 @@ class CallInferenceApi(MapFunction):
                     "window_end_ms": value.get("window_end_ms"),
                     "event_count": value.get("event_count"),
                     "features": value.get("features", {}),
+                    "ground_truth_label": value.get("ground_truth_label"),
+                    "ground_truth_label_name": value.get("ground_truth_label_name"),
                     "prediction": prediction,
                 }
             except Exception as exc:
@@ -402,6 +493,8 @@ class CallInferenceApi(MapFunction):
                 "window_end_ms": value.get("window_end_ms"),
                 "event_count": value.get("event_count"),
                 "features": value.get("features", {}),
+                "ground_truth_label": value.get("ground_truth_label"),
+                "ground_truth_label_name": value.get("ground_truth_label_name"),
                 "prediction": prediction,
             }
         except Exception as exc:
@@ -446,7 +539,7 @@ def build_pipeline(config_path: str | None = None):
     logger.info("Feature aggregation mode | use_window_aggregation=%s", use_window_aggregation)
 
     env = StreamExecutionEnvironment.get_execution_environment()
-    env.set_parallelism(1)
+    env.set_parallelism(int(flink_cfg.get("parallelism", 4)))
     enable_checkpointing = _as_bool(flink_cfg.get("enable_checkpointing", True), default=True)
     checkpoint_interval_ms = int(flink_cfg.get("checkpoint_interval_ms", 10000))
     if enable_checkpointing and checkpoint_interval_ms > 0:

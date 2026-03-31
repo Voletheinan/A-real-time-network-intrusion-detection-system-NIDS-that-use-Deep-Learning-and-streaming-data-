@@ -19,6 +19,17 @@ class AppConfig:
         return self.raw.get(name, {})
 
 
+def _parse_bool_env(value: str | None, default: bool) -> bool:
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
     """
     Override selected config values from environment variables.
@@ -63,12 +74,20 @@ def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
         model["active_scaler_path"] = os.getenv("NIDS_MODEL_SCALER_PATH")
     if os.getenv("NIDS_MODEL_METADATA_PATH"):
         model["active_metadata_path"] = os.getenv("NIDS_MODEL_METADATA_PATH")
+    if os.getenv("NIDS_MODEL_SEED_PATH"):
+        model["seed_model_path"] = os.getenv("NIDS_MODEL_SEED_PATH")
+    if os.getenv("NIDS_MODEL_SEED_SCALER_PATH"):
+        model["seed_scaler_path"] = os.getenv("NIDS_MODEL_SEED_SCALER_PATH")
+    if os.getenv("NIDS_MODEL_SEED_METADATA_PATH"):
+        model["seed_metadata_path"] = os.getenv("NIDS_MODEL_SEED_METADATA_PATH")
 
     decision_engine = config.setdefault("decision_engine", {})
     if os.getenv("NIDS_ATTACK_THRESHOLD"):
         decision_engine["attack_threshold"] = float(os.getenv("NIDS_ATTACK_THRESHOLD", "0.75"))
 
     training = config.setdefault("training", {})
+    if os.getenv("NIDS_ENABLE_RETRAIN") is not None:
+        training["enable_retrain"] = _parse_bool_env(os.getenv("NIDS_ENABLE_RETRAIN"), True)
     if os.getenv("NIDS_RETRAIN_INTERVAL_MINUTES"):
         training["retrain_interval_minutes"] = int(os.getenv("NIDS_RETRAIN_INTERVAL_MINUTES", "30"))
     if os.getenv("NIDS_MIN_ATTACK_SAMPLES"):

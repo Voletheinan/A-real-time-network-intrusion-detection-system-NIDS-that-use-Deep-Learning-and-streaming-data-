@@ -20,9 +20,13 @@ kafka:
   producer_batch_size: 4096
   producer_compression: none
 
+ingestion:
+  mode: fixed
+
 flink:
   inference_topology: external_worker
   inference_mode: api
+  parallelism: 4
   use_window_aggregation: false
   window_type: sliding
   window_size_seconds: 10
@@ -78,6 +82,7 @@ feature_store:
   offline_path: ./feature_store/offline/features.parquet
 
 training:
+  enable_retrain: true
   retrain_interval_minutes: 30
   min_attack_samples: 200
   require_ground_truth_for_retrain: true
@@ -111,6 +116,9 @@ model:
   active_model_path: ./ml/model_store/active_model.keras
   active_scaler_path: ./ml/model_store/active_scaler.joblib
   active_metadata_path: ./ml/model_store/active_metadata.json
+  seed_model_path:
+  seed_scaler_path:
+  seed_metadata_path:
   candidate_dir: ./ml/model_store/candidates
   feature_schema: full
   feature_schema_version: "1.0"
@@ -133,4 +141,4 @@ model:
     - duration
   attack_threshold: 0.75
   high_severity_threshold: 0.9
-  store_normal_predictions: false
+  store_normal_predictions: true

@@ -16,6 +16,7 @@ from pydantic import BaseModel, field_validator
 
 from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
+from ml.inference.artifacts import ensure_active_model_artifacts
 from ml.model.features import FEATURE_COLUMNS
 
 
@@ -95,7 +96,9 @@ class ModelServer:
         self.scaler_path: Path | None = None
         self.metadata_path: Path | None = None
         self.feature_schema = "engineered"
+        self.feature_schema_version = FeatureSchema.SCHEMA_VERSION
         self.expected_num_features = 3
+        self.feature_columns: list[str] = FeatureSchema.get_feature_list("engineered")
         self.label_names: list[str] = []
         self.benign_class_ids: set[int] = {0}
         
@@ -111,11 +114,14 @@ class ModelServer:
         try:
             cfg = load_config(self.config_path)
             model_cfg = cfg.section("model")
+            artifact_paths = ensure_active_model_artifacts(model_cfg)
 
-            self.model_path = Path(model_cfg.get("active_model_path", "./ml/model_store/active_model.keras"))
-            self.scaler_path = Path(model_cfg.get("active_scaler_path", "./ml/model_store/active_scaler.joblib"))
-            self.metadata_path = Path(model_cfg.get("active_metadata_path", "./ml/model_store/active_metadata.json"))
+            self.model_path = artifact_paths["active_model"]
+            self.scaler_path = artifact_paths["active_scaler"]
+            self.metadata_path = artifact_paths["active_metadata"]
             self.feature_schema = str(model_cfg.get("feature_schema", "engineered"))
+            self.feature_schema_version = str(model_cfg.get("feature_schema_version", FeatureSchema.SCHEMA_VERSION))
+            self.feature_columns = FeatureSchema.get_feature_list(self.feature_schema)
             self.expected_num_features = int(
                 model_cfg.get(
                     "expected_num_features",
@@ -139,9 +145,47 @@ class ModelServer:
             if self.metadata_path and self.metadata_path.exists():
                 try:
                     metadata = json.loads(self.metadata_path.read_text(encoding="utf-8"))
-                    labels = metadata.get("label_names", [])
+                    metadata_model = metadata.get("model", {})
+                    metadata_labels = metadata.get("labels", {})
+
+                    metadata_schema = metadata_model.get("feature_schema", metadata.get("feature_schema"))
+                    if metadata_schema in {"engineered", "full"}:
+                        self.feature_schema = str(metadata_schema)
+
+                    metadata_schema_version = metadata_model.get(
+                        "feature_schema_version",
+                        metadata.get("feature_schema_version"),
+                    )
+                    if metadata_schema_version:
+                        self.feature_schema_version = str(metadata_schema_version)
+
+                    metadata_feature_columns = metadata_model.get(
+                        "feature_columns",
+                        metadata.get("feature_cols", []),
+                    )
+                    if isinstance(metadata_feature_columns, list) and metadata_feature_columns:
+                        self.feature_columns = [str(name) for name in metadata_feature_columns]
+                    else:
+                        self.feature_columns = FeatureSchema.get_feature_list(self.feature_schema)
+
+                    expected_num_features = metadata_model.get(
+                        "expected_num_features",
+                        metadata.get("num_features"),
+                    )
+                    if expected_num_features is not None:
+                        self.expected_num_features = int(expected_num_features)
+                    else:
+                        self.expected_num_features = len(self.feature_columns)
+
+                    benign_ids = metadata_labels.get("benign_class_ids", metadata.get("benign_class_ids", []))
+                    if isinstance(benign_ids, list) and benign_ids:
+                        self.benign_class_ids = {int(idx) for idx in benign_ids}
+
+                    labels = metadata_labels.get("label_names", metadata.get("label_names", []))
                     if isinstance(labels, list) and labels:
                         self.label_names = [str(name) for name in labels]
+
+                    if not self.benign_class_ids:
                         benign_candidates = {"benign", "normal", "normal traffic"}
                         inferred_benign = {
                             idx
@@ -151,19 +195,21 @@ class ModelServer:
                         if inferred_benign:
                             self.benign_class_ids = inferred_benign
                 except Exception:
-                    logger.warning("Failed to parse model metadata for label mapping")
+                    logger.warning("Failed to parse model metadata for runtime parameters")
             
             logger.info(
-                "Model reloaded successfully | model=%s | scaler=%s | scaler_features=%d | schema=%s | expected_features=%d",
+                "Model reloaded successfully | model=%s | scaler=%s | scaler_features=%d | schema=%s | schema_version=%s | expected_features=%d",
                 self.model_path.name,
                 self.scaler_path.name,
                 int(getattr(self.scaler, "n_features_in_", -1)),
                 self.feature_schema,
+                self.feature_schema_version,
                 self.expected_num_features,
             )
             if self.label_names:
                 logger.info(
-                    "Loaded label mapping from metadata | labels=%s | benign_ids=%s",
+                    "Loaded model metadata | feature_columns=%s | labels=%s | benign_ids=%s",
+                    self.feature_columns,
                     self.label_names,
                     sorted(self.benign_class_ids),
                 )
@@ -205,7 +251,7 @@ class ModelServer:
             FeatureSchema.validate_numeric(features, strict=True)
             FeatureSchema.validate(features, self.feature_schema, strict=True)
 
-            ordered_feature_names = FeatureSchema.get_feature_list(self.feature_schema)
+            ordered_feature_names = self.feature_columns
             ordered = np.array(
                 [[float(features[col]) for col in ordered_feature_names]],
                 dtype=np.float32,

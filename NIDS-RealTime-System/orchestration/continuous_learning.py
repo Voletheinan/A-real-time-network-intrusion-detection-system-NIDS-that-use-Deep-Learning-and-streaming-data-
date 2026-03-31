@@ -54,13 +54,15 @@ def loop(config_path: str | None = None) -> None:
     producer = _producer(kafka_cfg.get("bootstrap_servers", ["localhost:9092"]))
     retrain_topic = kafka_cfg.get("retrain_topic", "network-model-retrain")
 
+    enable_retrain = bool(train_cfg.get("enable_retrain", True))
     interval_minutes = int(train_cfg.get("retrain_interval_minutes", 30))
     min_samples = int(train_cfg.get("min_attack_samples", 200))
     require_ground_truth = bool(train_cfg.get("require_ground_truth_for_retrain", True))
     min_auto_label_confidence = float(cfg.section("labeling").get("auto_signature_min_confidence", 0.8))
 
     logger.info(
-        "Starting continuous-learning loop interval=%s min samples=%s require_ground_truth=%s",
+        "Starting continuous-learning loop enabled=%s interval=%s min samples=%s require_ground_truth=%s",
+        enable_retrain,
         interval_minutes,
         min_samples,
         require_ground_truth,
@@ -70,40 +72,52 @@ def loop(config_path: str | None = None) -> None:
 
     while True:
         try:
+            if not enable_retrain:
+                logger.info("Retrain is disabled by configuration; skipping this cycle")
+                time.sleep(interval_minutes * 60)
+                continue
+
             now = datetime.now(timezone.utc)
             if require_ground_truth:
                 attacks = mongo.count_training_ready_attacks_since(
                     last_check.isoformat(),
+                    require_ground_truth=require_ground_truth,
                     min_auto_confidence=min_auto_label_confidence,
                 )
                 logger.info("Training-ready attack samples since %s: %d", last_check.isoformat(), attacks)
             else:
-                attacks = mongo.count_attacks_since(last_check.isoformat())
-                logger.info("Attack samples since %s: %d", last_check.isoformat(), attacks)
+                attacks = mongo.count_training_ready_attacks_since(
+                    last_check.isoformat(),
+                    require_ground_truth=False,
+                    min_auto_confidence=min_auto_label_confidence,
+                )
+                logger.info("Training-ready attack samples since %s: %d", last_check.isoformat(), attacks)
 
             if attacks >= min_samples:
                 logger.warning("Retrain triggered with %d attack samples", attacks)
                 result: Dict[str, object] = run_retrain(config_path=config_path)
+                promoted = bool(result.get("promoted", False))
 
-                try:
-                    _trigger_model_reload(config_path=config_path)
-                    logger.info("Inference API model reloaded after retrain")
-                except Exception as exc:
-                    logger.exception("Model reload failed after retrain")
-                    producer.send(
-                        retrain_topic,
-                        {
-                            "event_type": "model_retrain_reload_failed",
-                            "event_time": now.isoformat(),
-                            "attacks_used": attacks,
-                            "result": result,
-                            "error": str(exc),
-                        },
-                    )
-                    producer.flush()
-                    last_check = now
-                    time.sleep(interval_minutes * 60)
-                    continue
+                if promoted:
+                    try:
+                        _trigger_model_reload(config_path=config_path)
+                        logger.info("Inference API model reloaded after retrain")
+                    except Exception as exc:
+                        logger.exception("Model reload failed after retrain")
+                        producer.send(
+                            retrain_topic,
+                            {
+                                "event_type": "model_retrain_reload_failed",
+                                "event_time": now.isoformat(),
+                                "attacks_used": attacks,
+                                "result": result,
+                                "error": str(exc),
+                            },
+                        )
+                        producer.flush()
+                        last_check = now
+                        time.sleep(interval_minutes * 60)
+                        continue
 
                 producer.send(
                     retrain_topic,

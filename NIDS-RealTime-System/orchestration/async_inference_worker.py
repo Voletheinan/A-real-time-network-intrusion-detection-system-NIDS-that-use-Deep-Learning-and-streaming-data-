@@ -6,10 +6,12 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable
+from typing import Any, Dict
 
 import requests
 from kafka import KafkaConsumer, KafkaProducer
+from kafka.errors import KafkaError
+from kafka.structs import OffsetAndMetadata, TopicPartition
 
 from configs.settings import load_config
 
@@ -50,7 +52,7 @@ class AsyncInferenceWorker:
             group_id=self.consumer_group,
             value_deserializer=lambda m: json.loads(m.decode("utf-8")),
             auto_offset_reset="latest",
-            enable_auto_commit=True,
+            enable_auto_commit=False,
             max_poll_records=self.max_poll_records,
             session_timeout_ms=30000,
         )
@@ -96,6 +98,8 @@ class AsyncInferenceWorker:
             "window_start_ms": payload.get("window_start_ms"),
             "window_end_ms": payload.get("window_end_ms"),
             "event_count": payload.get("event_count"),
+            "ground_truth_label": payload.get("ground_truth_label"),
+            "ground_truth_label_name": payload.get("ground_truth_label_name"),
             "features": features,
             "prediction": prediction,
             "worker_latency_ms": (time.time() - started) * 1000.0,
@@ -117,33 +121,72 @@ class AsyncInferenceWorker:
                     "payload": payload,
                 }
 
-    def _iter_feature_records(self) -> Iterable[Dict[str, Any]]:
+    def _poll_feature_records(self) -> list[Any]:
+        batch: list[Any] = []
         records_map = self.consumer.poll(timeout_ms=500, max_records=self.max_poll_records)
         for records in records_map.values():
             for record in records:
                 value = record.value
                 if isinstance(value, dict):
-                    yield value
+                    batch.append(record)
+                else:
+                    self._errors += 1
+                    logger.warning(
+                        "Skipping non-dict feature payload | topic=%s | partition=%s | offset=%s",
+                        record.topic,
+                        record.partition,
+                        record.offset,
+                    )
+        return batch
+
+    def _commit_batch(self, records: list[Any]) -> None:
+        offsets: Dict[TopicPartition, OffsetAndMetadata] = {}
+        for record in records:
+            offsets[TopicPartition(record.topic, record.partition)] = OffsetAndMetadata(
+                record.offset + 1,
+                "features-processed",
+            )
+
+        self.consumer.commit(offsets)
+
+    def _rewind_batch(self, records: list[Any]) -> None:
+        earliest_offsets: Dict[TopicPartition, int] = {}
+        for record in records:
+            topic_partition = TopicPartition(record.topic, record.partition)
+            earliest_offsets[topic_partition] = min(
+                record.offset,
+                earliest_offsets.get(topic_partition, record.offset),
+            )
+
+        for topic_partition, offset in earliest_offsets.items():
+            self.consumer.seek(topic_partition, offset)
 
     async def run(self) -> None:
         while True:
-            batch = list(self._iter_feature_records())
+            batch = self._poll_feature_records()
             if not batch:
                 await asyncio.sleep(0.05)
                 continue
 
-            tasks = [self._infer_one(payload) for payload in batch]
+            tasks = [self._infer_one(record.value) for record in batch]
             results = await asyncio.gather(*tasks, return_exceptions=False)
 
-            for result in results:
-                self._processed += 1
-                if result.get("ok", False):
-                    self.producer.send(self.predictions_topic, key=result.get("flow_id"), value=result)
-                else:
-                    self._errors += 1
-                    self.producer.send(self.error_topic, value=result)
+            try:
+                for result in results:
+                    self._processed += 1
+                    if result.get("ok", False):
+                        self.producer.send(self.predictions_topic, key=result.get("flow_id"), value=result)
+                    else:
+                        self._errors += 1
+                        self.producer.send(self.error_topic, value=result)
 
-            self.producer.flush()
+                self.producer.flush()
+                self._commit_batch(batch)
+            except KafkaError:
+                logger.exception("Failed to publish inference batch; rewinding offsets for retry")
+                self._rewind_batch(batch)
+                await asyncio.sleep(1.0)
+                continue
 
             if self._processed % 200 == 0:
                 logger.info(

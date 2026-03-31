@@ -16,6 +16,8 @@ import argparse
 import json
 import logging
 import os
+from queue import Empty, Full, Queue
+import threading
 import time
 from typing import Dict, Any
 
@@ -23,6 +25,7 @@ from kafka import KafkaConsumer
 from kafka.errors import KafkaError
 import requests
 from requests import RequestException
+from kafka.structs import OffsetAndMetadata, TopicPartition
 
 from configs.feature_schema import FeatureSchema
 from configs.settings import load_config
@@ -130,9 +133,17 @@ class PredictionConsumer:
         self.dashboard_url = os.getenv("NIDS_DASHBOARD_URL", "").rstrip("/")
         self._dashboard_available: bool | None = None
         self._last_dashboard_warning_ts = 0.0
+        self._last_dashboard_drop_warning_ts = 0.0
+        self._dashboard_queue_drops = 0
+        self._dashboard_queue: Queue[Dict[str, Any]] = Queue(
+            maxsize=int(os.getenv("NIDS_DASHBOARD_QUEUE_SIZE", "1000"))
+        )
+        self._dashboard_stop_event = threading.Event()
+        self._dashboard_worker: threading.Thread | None = None
 
         if self.dashboard_url:
             logger.info("Dashboard integration enabled | url=%s", self.dashboard_url)
+            self._start_dashboard_worker()
         else:
             logger.info("Dashboard integration disabled (NIDS_DASHBOARD_URL not set)")
 
@@ -157,7 +168,7 @@ class PredictionConsumer:
                 group_id=self.consumer_group,
                 value_deserializer=lambda m: json.loads(m.decode("utf-8")),
                 auto_offset_reset="latest",
-                enable_auto_commit=True,
+                enable_auto_commit=False,
                 max_poll_records=100,
                 session_timeout_ms=30000,
             )
@@ -216,6 +227,7 @@ class PredictionConsumer:
             "severity": decision.get("severity", "normal"),
             "event_time": decision.get("event_time"),
             "timestamp": decision.get("event_time"),
+            "idempotency_key": decision.get("idempotency_key"),
             "src_ip": str(src_ip_raw) if src_ip_raw is not None else None,
             "source_ip": str(src_ip_raw) if src_ip_raw is not None else None,
             "dest_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
@@ -224,29 +236,11 @@ class PredictionConsumer:
             "features": features,
         }
 
-        try:
-            response = requests.post(
-                f"{self.dashboard_url}/api/prediction",
-                json=dashboard_payload,
-                timeout=3,
-            )
-            response.raise_for_status()
-
-            if self._dashboard_available is False:
-                logger.info("Dashboard endpoint recovered: %s", self.dashboard_url)
-
-            self._dashboard_available = True
-        except RequestException as exc:
-            now = time.time()
-            if self._dashboard_available is not False or (now - self._last_dashboard_warning_ts) >= 30:
-                logger.warning(
-                    "Failed to push prediction to dashboard endpoint (%s): %s",
-                    self.dashboard_url,
-                    exc,
-                )
-                self._last_dashboard_warning_ts = now
-
-            self._dashboard_available = False
+        self._enqueue_dashboard_request(
+            endpoint="/api/prediction",
+            payload=dashboard_payload,
+            request_kind="prediction",
+        )
 
     def _push_system_status(
         self,
@@ -272,16 +266,148 @@ class PredictionConsumer:
             "consumer": True if consumer is None else bool(consumer),
         }
 
-        try:
-            response = requests.post(
-                f"{self.dashboard_url}/api/system-status",
-                json=payload,
-                timeout=3,
-            )
-            response.raise_for_status()
+        if self._enqueue_dashboard_request(
+            endpoint="/api/system-status",
+            payload=payload,
+            request_kind="status",
+        ):
             self._last_status_push_ts = now
-        except RequestException as exc:
-            logger.debug("Failed to push system status to dashboard: %s", exc)
+
+    def _start_dashboard_worker(self) -> None:
+        """Start best-effort HTTP worker so dashboard calls never block Kafka consumption."""
+        self._dashboard_worker = threading.Thread(
+            target=self._dashboard_worker_loop,
+            name="dashboard-http-worker",
+            daemon=True,
+        )
+        self._dashboard_worker.start()
+
+    def _enqueue_dashboard_request(
+        self,
+        *,
+        endpoint: str,
+        payload: Dict[str, Any],
+        request_kind: str,
+    ) -> bool:
+        try:
+            self._dashboard_queue.put_nowait(
+                {
+                    "endpoint": endpoint,
+                    "payload": payload,
+                    "kind": request_kind,
+                }
+            )
+            return True
+        except Full:
+            self._dashboard_queue_drops += 1
+            now = time.time()
+            if (now - self._last_dashboard_drop_warning_ts) >= 30:
+                logger.warning(
+                    "Dashboard queue full; dropping %s updates | dropped=%d | queue_size=%d",
+                    request_kind,
+                    self._dashboard_queue_drops,
+                    self._dashboard_queue.qsize(),
+                )
+                self._last_dashboard_drop_warning_ts = now
+            return False
+
+    def _dashboard_worker_loop(self) -> None:
+        """Drain queued dashboard requests without blocking the streaming hot path."""
+        session = requests.Session()
+
+        try:
+            while not self._dashboard_stop_event.is_set() or not self._dashboard_queue.empty():
+                try:
+                    item = self._dashboard_queue.get(timeout=0.5)
+                except Empty:
+                    continue
+
+                try:
+                    response = session.post(
+                        f"{self.dashboard_url}{item['endpoint']}",
+                        json=item["payload"],
+                        timeout=3,
+                    )
+                    response.raise_for_status()
+
+                    if item["kind"] == "prediction":
+                        if self._dashboard_available is False:
+                            logger.info("Dashboard endpoint recovered: %s", self.dashboard_url)
+                        self._dashboard_available = True
+                except RequestException as exc:
+                    if item["kind"] == "prediction":
+                        now = time.time()
+                        if self._dashboard_available is not False or (now - self._last_dashboard_warning_ts) >= 30:
+                            logger.warning(
+                                "Failed to push prediction to dashboard endpoint (%s): %s",
+                                self.dashboard_url,
+                                exc,
+                            )
+                            self._last_dashboard_warning_ts = now
+                        self._dashboard_available = False
+                    else:
+                        logger.debug("Failed to push system status to dashboard: %s", exc)
+                finally:
+                    self._dashboard_queue.task_done()
+        finally:
+            session.close()
+
+    def _stop_dashboard_worker(self) -> None:
+        """Wait briefly for queued dashboard updates to drain during shutdown."""
+        if not self._dashboard_worker:
+            return
+
+        self._dashboard_stop_event.set()
+        self._dashboard_worker.join(timeout=5)
+
+        if self._dashboard_worker.is_alive():
+            logger.warning(
+                "Dashboard worker did not finish draining before shutdown | pending=%d",
+                self._dashboard_queue.qsize(),
+            )
+
+    def _commit_message(self, message: Any) -> bool:
+        """Commit the exact next offset only after downstream processing completed."""
+        if self.consumer is None:
+            return False
+
+        topic_partition = TopicPartition(message.topic, message.partition)
+
+        try:
+            self.consumer.commit(
+                {
+                    topic_partition: OffsetAndMetadata(
+                        message.offset + 1,
+                        "prediction-processed",
+                    )
+                }
+            )
+            return True
+        except KafkaError:
+            logger.exception(
+                "Failed to commit offset | topic=%s | partition=%s | offset=%s",
+                message.topic,
+                message.partition,
+                message.offset,
+            )
+            return False
+
+    def _rewind_message(self, message: Any) -> None:
+        """Re-seek to failed offset so the message is retried instead of skipped."""
+        if self.consumer is None:
+            return
+
+        topic_partition = TopicPartition(message.topic, message.partition)
+
+        try:
+            self.consumer.seek(topic_partition, message.offset)
+        except KafkaError:
+            logger.exception(
+                "Failed to rewind consumer position | topic=%s | partition=%s | offset=%s",
+                message.topic,
+                message.partition,
+                message.offset,
+            )
 
     def process_prediction(self, prediction: Dict[str, Any]) -> bool:
         """Process a single prediction through DecisionEngine.
@@ -290,7 +416,7 @@ class PredictionConsumer:
             prediction: Prediction record from Flink.
         
         Returns:
-            True if successful, False otherwise.
+            True if the message can be committed, False if it should be retried.
         """
         try:
             # Extract event features and prediction result
@@ -308,7 +434,7 @@ class PredictionConsumer:
 
             if not prediction.get("ok", False):
                 logger.warning("Skipping error prediction: %s", prediction.get("error"))
-                return False
+                return True
 
             raw_features = prediction.get("features", {})
             normalized_features = self._prepare_features_for_engine(raw_features)
@@ -322,6 +448,8 @@ class PredictionConsumer:
                 "event_count": prediction.get("event_count"),
                 "src_ip": prediction.get("src_ip") or normalized_features.get("src_ip"),
                 "dest_ip": prediction.get("dest_ip") or normalized_features.get("dest_ip"),
+                "ground_truth_label": prediction.get("ground_truth_label"),
+                "ground_truth_label_name": prediction.get("ground_truth_label_name"),
                 "features": normalized_features,
                 "inference_latency_ms": prediction.get("prediction", {}).get("latency_ms", 0),
             }
@@ -351,7 +479,7 @@ class PredictionConsumer:
 
             return True
 
-        except Exception as exc:
+        except Exception:
             logger.exception("Error processing prediction")
             self.error_count += 1
             return False
@@ -380,7 +508,13 @@ class PredictionConsumer:
                     prediction = message.value
 
                     # Process the prediction
-                    self.process_prediction(prediction)
+                    handled = self.process_prediction(prediction)
+                    commit_succeeded = handled and self._commit_message(message)
+                    if not commit_succeeded:
+                        if handled:
+                            self.error_count += 1
+                        self._rewind_message(message)
+                        time.sleep(1.0)
 
                     # Log progress
                     if self.processed_count % 100 == 0:
@@ -412,6 +546,7 @@ class PredictionConsumer:
                 consumer=False,
                 force=True,
             )
+            self._stop_dashboard_worker()
             if self.consumer:
                 self.consumer.close()
             logger.info(
