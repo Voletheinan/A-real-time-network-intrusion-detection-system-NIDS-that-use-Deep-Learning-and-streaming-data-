@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -7,6 +9,10 @@ const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const flash = require('express-flash');
 const moment = require('moment')
+const {
+    listSuspectedAttacks,
+    reviewSuspectedAttack,
+} = require('./services/suspected-attacks.service');
 
 // Route
 const clientRoutes = require('./routers/client/index.route');
@@ -34,6 +40,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 // set view engine PUG
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'pug');
+app.disable('view cache');
 
 //Flash message
 app.use(cookieParser('afasdhgwerw'));
@@ -43,6 +50,7 @@ app.use(flash());
 // App local variables
 app.locals.moment = moment;
 app.locals.prefixAdmin = system.prefixAdmin;
+app.locals.assetVersion = process.env.NIDS_ASSET_VERSION || Date.now();
 
 // TinyMCE
 app.use('/tinymce', express.static(path.join(__dirname, 'node_modules', 'tinymce')));
@@ -65,8 +73,89 @@ const dashboardState = {
         model: false,
         mongodb: false,
         consumer: false
-    }
+    },
+    recentPredictions: []
 };
+
+function normalizePredictionLabel(rawLabel) {
+    const label = String(rawLabel || '').toLowerCase();
+
+    if (label === 'normal') return 'benign';
+    if (label === 'attack') return 'malicious';
+    return label;
+}
+
+function getPredictionLabel(prediction) {
+    return normalizePredictionLabel(
+        prediction.class_name || prediction.prediction || prediction.predicted_label
+    );
+}
+
+function updateStatsFromPrediction(label) {
+    dashboardState.stats.total++;
+    if (label === 'benign') {
+        dashboardState.stats.benign++;
+    } else if (label === 'malicious') {
+        dashboardState.stats.malicious++;
+        dashboardState.stats.alerts++;
+    } else if (label === 'outlier') {
+        dashboardState.stats.outlier++;
+    }
+
+    return label;
+}
+
+function storeRecentPrediction(prediction, normalizedLabel) {
+    const features = prediction.features && typeof prediction.features === 'object'
+        ? prediction.features
+        : {};
+
+    const enrichedPrediction = {
+        ...prediction,
+        event_time: prediction.event_time || prediction.timestamp || null,
+        src_ip: prediction.src_ip || prediction.source_ip || features.src_ip || null,
+        source_ip: prediction.source_ip || prediction.src_ip || features.src_ip || null,
+        src_port: prediction.src_port || prediction.source_port || features.src_port || null,
+        dest_ip: prediction.dest_ip || prediction.destination_ip || features.dest_ip || null,
+        destination_ip: prediction.destination_ip || prediction.dest_ip || features.dest_ip || null,
+        dest_port: prediction.dest_port || prediction.destination_port || features.dest_port || null,
+        protocol: prediction.protocol || features.proto || 'TCP'
+    };
+    const dedupeKey = String(
+        enrichedPrediction.idempotency_key ||
+        [
+            enrichedPrediction.flow_id || '',
+            enrichedPrediction.event_time || '',
+            enrichedPrediction.predicted_label || enrichedPrediction.class_name || '',
+            enrichedPrediction.attack_score ?? enrichedPrediction.confidence ?? '',
+            enrichedPrediction.src_ip || '',
+            enrichedPrediction.dest_ip || ''
+        ].join('|')
+    );
+
+    const entry = {
+        ...enrichedPrediction,
+        normalized_label: normalizedLabel,
+        _received_at: Date.now(),
+        _dedupe_key: dedupeKey
+    };
+
+    const existingIndex = dashboardState.recentPredictions.findIndex(
+        (item) => item._dedupe_key === dedupeKey
+    );
+    if (existingIndex !== -1) {
+        dashboardState.recentPredictions.splice(existingIndex, 1);
+        dashboardState.recentPredictions.unshift(entry);
+        return { entry, isDuplicate: true };
+    }
+
+    dashboardState.recentPredictions.unshift(entry);
+    if (dashboardState.recentPredictions.length > 200) {
+        dashboardState.recentPredictions.pop();
+    }
+
+    return { entry, isDuplicate: false };
+}
 
 io.on('connection', (socket) => {
     dashboardState.connected++;
@@ -75,6 +164,9 @@ io.on('connection', (socket) => {
     // Send current state to new client
     socket.emit('system-status', dashboardState.systemStatus);
     socket.emit('stats-update', { stats: dashboardState.stats });
+    socket.emit('prediction-history', {
+        predictions: dashboardState.recentPredictions.slice(0, 50)
+    });
     
     socket.on('disconnect', () => {
         dashboardState.connected--;
@@ -93,20 +185,27 @@ app.set('dashboardState', dashboardState);
 // Receive predictions from AI Consumer
 app.post('/api/prediction', (req, res) => {
     const prediction = req.body;
-    
-    // Update stats
-    dashboardState.stats.total++;
-    if (prediction.class_name === 'benign' || prediction.prediction === 'benign') {
-        dashboardState.stats.benign++;
-    } else if (prediction.class_name === 'malicious' || prediction.prediction === 'malicious') {
-        dashboardState.stats.malicious++;
-        dashboardState.stats.alerts++;
-    } else if (prediction.class_name === 'outlier' || prediction.prediction === 'outlier') {
-        dashboardState.stats.outlier++;
+    const normalizedLabel = getPredictionLabel(prediction);
+    const { entry: enriched, isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+
+    if (isDuplicate) {
+        return res.json({ success: true, duplicate: true });
     }
+
+    updateStatsFromPrediction(normalizedLabel);
+
+    // Live predictions imply Kafka -> model -> consumer path is operational.
+    dashboardState.systemStatus.kafka = true;
+    dashboardState.systemStatus.model = true;
+    dashboardState.systemStatus.consumer = true;
+    dashboardState.systemStatus.mongodb = true;
     
     // Broadcast to all dashboard clients
-    io.emit('prediction', prediction);
+    io.emit('prediction', {
+        ...enriched,
+        normalized_label: normalizedLabel
+    });
+    io.emit('system-status', dashboardState.systemStatus);
     
     res.json({ success: true });
 });
@@ -117,16 +216,27 @@ app.post('/api/predictions/batch', (req, res) => {
     
     if (Array.isArray(predictions)) {
         predictions.forEach(prediction => {
-            dashboardState.stats.total++;
-            if (prediction.class_name === 'benign') dashboardState.stats.benign++;
-            else if (prediction.class_name === 'malicious') {
-                dashboardState.stats.malicious++;
-                dashboardState.stats.alerts++;
+            const normalizedLabel = getPredictionLabel(prediction);
+            const { entry: enriched, isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+
+            if (isDuplicate) {
+                return;
             }
-            else if (prediction.class_name === 'outlier') dashboardState.stats.outlier++;
+
+            updateStatsFromPrediction(normalizedLabel);
+
+            dashboardState.systemStatus.kafka = true;
+            dashboardState.systemStatus.model = true;
+            dashboardState.systemStatus.consumer = true;
+            dashboardState.systemStatus.mongodb = true;
             
-            io.emit('prediction', prediction);
+            io.emit('prediction', {
+                ...enriched,
+                normalized_label: normalizedLabel
+            });
         });
+
+        io.emit('system-status', dashboardState.systemStatus);
     }
     
     res.json({ success: true, count: predictions?.length || 0 });
@@ -163,8 +273,94 @@ app.post('/api/stats/reset', (req, res) => {
         outlier: 0,
         alerts: 0
     };
+    dashboardState.recentPredictions = [];
     io.emit('stats-update', { stats: dashboardState.stats });
+    io.emit('prediction-history', { predictions: [] });
     res.json({ success: true });
+});
+
+app.get('/api/suspected-attacks', async (req, res) => {
+    try {
+        const payload = await listSuspectedAttacks({
+            status: req.query.status || 'pending',
+            limit: req.query.limit || 40,
+        });
+
+        dashboardState.systemStatus.mongodb = true;
+        return res.json(payload);
+    } catch (error) {
+        dashboardState.systemStatus.mongodb = false;
+        console.error('Failed to load suspected attacks:', error);
+        return res.status(503).json({
+            success: false,
+            message: 'Không tải được dữ liệu nghi ngờ từ MongoDB',
+        });
+    }
+});
+
+app.post('/api/suspected-attacks/:recordKey/review', async (req, res) => {
+    try {
+        const result = await reviewSuspectedAttack({
+            recordKey: req.params.recordKey,
+            decision: req.body?.decision,
+            reviewer: req.body?.reviewer,
+            notes: req.body?.notes,
+        });
+
+        dashboardState.systemStatus.mongodb = true;
+        return res.json({
+            success: true,
+            ...result,
+        });
+    } catch (error) {
+        dashboardState.systemStatus.mongodb = false;
+        console.error('Failed to review suspected attack:', error);
+        return res.status(400).json({
+            success: false,
+            message: error.message || 'Không cập nhật được trạng thái xác nhận',
+        });
+    }
+});
+
+// Attack Simulation - inject fake attack traffic
+app.post('/api/attack-simulation', (req, res) => {
+    const { source_ip, source_port, dest_ip, dest_port, protocol, entropy, attack_type } = req.body;
+    
+    const numPackets = Math.floor(Math.random() * 5) + 3;
+    
+    for (let i = 0; i < numPackets; i++) {
+        const confidence = (0.75 + Math.random() * 0.25).toFixed(2);
+        const prediction = {
+            prediction: 'malicious',
+            class_name: 'malicious',
+            confidence: confidence,
+            attack_score: Number(confidence),
+            event_time: new Date().toISOString(),
+            src_ip: source_ip || '10.0.0.1',
+            src_port: source_port || '51515',
+            dest_ip: dest_ip || '192.168.1.1',
+            dest_port: dest_port || '445',
+            protocol: protocol || 'TCP',
+            attack_type: attack_type,
+            entropy: entropy,
+            simulated: true
+        };
+        
+        const normalizedLabel = getPredictionLabel(prediction);
+        const { isDuplicate } = storeRecentPrediction(prediction, normalizedLabel);
+        if (isDuplicate) {
+            continue;
+        }
+
+        updateStatsFromPrediction(normalizedLabel);
+        
+        io.emit('prediction', {
+            ...prediction,
+            normalized_label: normalizedLabel
+        });
+    }
+    
+    res.json({ success: true, packets_injected: numPackets });
 });
 
 // ============================================================

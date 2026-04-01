@@ -1,0 +1,144 @@
+system:
+  app_name: nids-realtime-event-driven
+  environment: local
+  log_level: INFO
+
+kafka:
+  bootstrap_servers:
+    - localhost:9092
+  raw_topic: network-traffic-raw
+  features_topic: network-traffic-features
+  predictions_topic: network-traffic-predictions
+  error_topic: network-traffic-errors
+  alerts_topic: network-traffic-alerts
+  retrain_topic: network-model-retrain
+  consumer_group_flink: nids-flink-group
+  consumer_group_inference: nids-inference-worker-group
+  consumer_group_decision: nids-decision-engine-group
+  producer_acks: all
+  producer_linger_ms: 0
+  producer_batch_size: 4096
+  producer_compression: none
+
+ingestion:
+  mode: fixed
+
+flink:
+  inference_topology: external_worker
+  inference_mode: api
+  parallelism: 4
+  use_window_aggregation: false
+  window_type: sliding
+  window_size_seconds: 10
+  slide_seconds: 1
+  enable_checkpointing: false
+  checkpoint_interval_ms: 10000
+  buffer_timeout_ms: 50
+  python_bundle_size: 10
+  python_bundle_time_ms: 100
+  watermark_lateness_seconds: 5
+  inference_timeout_seconds: 3
+
+inference_worker:
+  max_concurrency: 32
+  max_poll_records: 200
+  request_timeout_seconds: 3
+
+inference_api:
+  base_url: http://localhost:8000
+  predict_endpoint: /predict
+  health_endpoint: /health
+
+decision_engine:
+  attack_threshold: 0.75
+  high_severity_threshold: 0.9
+
+storage:
+  enable_mongo: true
+  enable_elasticsearch: false
+  enable_data_lake: false
+  enable_feature_store: false
+
+mongodb:
+  uri: mongodb://admin:password@localhost:27018/nids?authSource=admin
+  database: nids
+  attacks_collection: detected_attacks
+  predictions_collection: predictions
+
+elasticsearch:
+  hosts:
+    - http://localhost:9200
+  index: nids-events
+
+data_lake:
+  base_path: ./data_lake
+  raw_parquet_path: ./data_lake/raw
+  attack_parquet_path: ./data_lake/attacks
+  feature_parquet_path: ./data_lake/features
+
+feature_store:
+  redis_url: redis://localhost:6379/0
+  online_ttl_seconds: 3600
+  offline_path: ./feature_store/offline/features.parquet
+
+training:
+  enable_retrain: true
+  retrain_interval_minutes: 30
+  min_attack_samples: 200
+  require_ground_truth_for_retrain: true
+  validation_split: 0.2
+  random_seed: 42
+  epochs: 8
+  batch_size: 128
+
+labeling:
+  suspicious_ports: [22, 23, 445, 3389]
+  attack_bytes_in_threshold: 100000
+  attack_packets_in_threshold: 1000
+  attack_entropy_low_threshold: 2.0
+  require_human_confirmation_for_attacks: true
+  enable_auto_signature_labeling: true
+  auto_signature_min_confidence: 0.8
+  min_training_label_confidence: 0.75
+  min_training_attack_label_confidence: 0.75
+  min_training_benign_label_confidence: 0.55
+
+spark:
+  app_name: nids-retrain-job
+  master: local[*]
+
+mlflow:
+  tracking_uri: http://localhost:5000
+  experiment_name: nids-continuous-learning
+  registered_model_name: nids-cnn-lstm
+
+model:
+  active_model_path: ./ml/model_store/active_model.keras
+  active_scaler_path: ./ml/model_store/active_scaler.joblib
+  active_metadata_path: ./ml/model_store/active_metadata.json
+  seed_model_path:
+  seed_scaler_path:
+  seed_metadata_path:
+  candidate_dir: ./ml/model_store/candidates
+  feature_schema: full
+  feature_schema_version: "1.0"
+  expected_num_features: 15
+  feature_columns:
+    - avg_ipt
+    - bytes_in
+    - bytes_out
+    - dest_ip
+    - dest_port
+    - entropy
+    - num_pkts_in
+    - num_pkts_out
+    - proto
+    - src_ip
+    - src_port
+    - time_end
+    - time_start
+    - total_entropy
+    - duration
+  attack_threshold: 0.75
+  high_severity_threshold: 0.9
+  store_normal_predictions: true

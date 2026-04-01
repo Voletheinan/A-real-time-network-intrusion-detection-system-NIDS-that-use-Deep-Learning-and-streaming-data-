@@ -1,6 +1,7 @@
 /**
- * NIDS Dashboard - Professional Real-time JavaScript
- * Red/Maroon Theme Design with Alert System
+ * NIDS Dashboard Real-time JavaScript
+ * Dark Mode - Figma Design Implementation
+ * Handles Socket.IO connections, Chart.js charts, and real-time updates
  */
 
 // ============================================================
@@ -8,168 +9,67 @@
 // ============================================================
 const CONFIG = {
     socketUrl: window.location.origin,
-    maxDataPoints: 30,
-    maxAlerts: 50,
-    maxToasts: 5,
-    toastDuration: 5000,
-    colors: {
-        primary: '#8B1538',
-        primaryLight: '#A91E47',
-        danger: '#DC3545',
-        success: '#28A745',
-        warning: '#FFC107',
-        info: '#17A2B8',
-        gray: '#6C757D'
+    maxDataPoints: 60,
+    maxLogs: 50,
+    maxVisibleLogs: 20,
+    updateInterval: 1000,
+    thresholds: {
+        medium: 0.75,
+        high: 0.9,
+        critical: 0.95,
+        bytesIn: 100000,
+        packets: 1000,
+        entropyLow: 2.0
+    },
+    suspiciousPorts: [22, 23, 445, 3389],
+    protocolMap: {
+        1: 'ICMP',
+        6: 'TCP',
+        17: 'UDP'
+    },
+    serviceMap: {
+        20: 'FTP-Data',
+        21: 'FTP',
+        22: 'SSH',
+        23: 'Telnet',
+        25: 'SMTP',
+        53: 'DNS',
+        80: 'HTTP',
+        110: 'POP3',
+        123: 'NTP',
+        143: 'IMAP',
+        161: 'SNMP',
+        389: 'LDAP',
+        443: 'HTTPS',
+        445: 'SMB',
+        465: 'SMTPS',
+        587: 'Submission',
+        993: 'IMAPS',
+        995: 'POP3S',
+        1433: 'MSSQL',
+        1521: 'Oracle',
+        3306: 'MySQL',
+        3389: 'RDP',
+        5432: 'PostgreSQL',
+        6379: 'Redis',
+        8080: 'HTTP-Alt',
+        8443: 'HTTPS-Alt'
+    },
+    chartColors: {
+        benign: 'rgba(63, 185, 80, 1)',
+        benignBg: 'rgba(63, 185, 80, 0.15)',
+        malicious: 'rgba(248, 81, 73, 1)',
+        maliciousBg: 'rgba(248, 81, 73, 0.15)',
+        outlier: 'rgba(210, 153, 34, 1)',
+        outlierBg: 'rgba(210, 153, 34, 0.15)',
+        total: 'rgba(88, 166, 255, 1)',
+        totalBg: 'rgba(88, 166, 255, 0.15)',
+        grid: 'rgba(48, 54, 61, 0.8)',
+        text: '#8b949e'
     }
 };
 
-// ============================================================
-// Audio Alert System
-// ============================================================
-const AudioAlert = {
-    audioContext: null,
-    enabled: true,
-    lastPlayTime: 0,
-    minInterval: 500, // Min ms between sounds
-    
-    init() {
-        // Create audio context on first user interaction
-        document.addEventListener('click', () => this.unlock(), { once: true });
-        document.addEventListener('keydown', () => this.unlock(), { once: true });
-    },
-    
-    unlock() {
-        if (!this.audioContext) {
-            this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        if (this.audioContext.state === 'suspended') {
-            this.audioContext.resume();
-        }
-    },
-    
-    playAlert(type = 'malicious') {
-        if (!this.enabled || !this.audioContext) return;
-        
-        // Throttle alerts
-        const now = Date.now();
-        if (now - this.lastPlayTime < this.minInterval) return;
-        this.lastPlayTime = now;
-        
-        try {
-            const oscillator = this.audioContext.createOscillator();
-            const gainNode = this.audioContext.createGain();
-            
-            oscillator.connect(gainNode);
-            gainNode.connect(this.audioContext.destination);
-            
-            if (type === 'malicious') {
-                // Urgent beep pattern for malicious
-                oscillator.frequency.value = 880;
-                oscillator.type = 'square';
-                gainNode.gain.setValueAtTime(0.15, this.audioContext.currentTime);
-                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.3);
-                oscillator.start();
-                oscillator.stop(this.audioContext.currentTime + 0.3);
-            } else if (type === 'outlier') {
-                // Softer tone for outlier
-                oscillator.frequency.value = 660;
-                oscillator.type = 'sine';
-                gainNode.gain.setValueAtTime(0.1, this.audioContext.currentTime);
-                gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + 0.2);
-                oscillator.start();
-                oscillator.stop(this.audioContext.currentTime + 0.2);
-            }
-        } catch (e) {
-            console.error('Audio alert error:', e);
-        }
-    },
-    
-    toggle(enabled) {
-        this.enabled = enabled;
-    }
-};
-
-// ============================================================
-// Toast Notification System
-// ============================================================
-const ToastManager = {
-    container: null,
-    toasts: [],
-    
-    init() {
-        this.container = document.getElementById('toast-container');
-    },
-    
-    show(data) {
-        if (!this.container) return;
-        
-        // Limit toast count
-        while (this.toasts.length >= CONFIG.maxToasts) {
-            this.remove(this.toasts[0]);
-        }
-        
-        const toast = document.createElement('div');
-        const type = data.type || 'malicious';
-        toast.className = `toast-notification toast-${type}`;
-        toast.innerHTML = `
-            <div class="toast-icon">
-                <i class="bi ${type === 'malicious' ? 'bi-exclamation-triangle-fill' : 'bi-question-diamond-fill'}"></i>
-            </div>
-            <div class="toast-content">
-                <div class="toast-title">${type === 'malicious' ? '🚨 Threat Detected!' : '⚠️ Anomaly Detected'}</div>
-                <div class="toast-message">
-                    <strong>${data.srcIp || 'Unknown'}</strong> → <strong>${data.destIp || 'Unknown'}</strong><br>
-                    Confidence: ${data.confidence || '0'}%
-                </div>
-            </div>
-            <button class="toast-close" onclick="ToastManager.remove(this.parentElement)">&times;</button>
-            <div class="toast-progress"></div>
-        `;
-        
-        this.container.appendChild(toast);
-        this.toasts.push(toast);
-        
-        // Auto remove after duration
-        setTimeout(() => this.remove(toast), CONFIG.toastDuration);
-        
-        return toast;
-    },
-    
-    remove(toast) {
-        if (!toast || !toast.parentElement) return;
-        
-        toast.classList.add('toast-hide');
-        setTimeout(() => {
-            if (toast.parentElement) {
-                toast.parentElement.removeChild(toast);
-            }
-            const idx = this.toasts.indexOf(toast);
-            if (idx > -1) this.toasts.splice(idx, 1);
-        }, 300);
-    },
-    
-    clear() {
-        this.toasts.forEach(t => this.remove(t));
-    }
-};
-
-// ============================================================
-// Screen Flash Effect
-// ============================================================
-const ScreenFlash = {
-    element: null,
-    
-    init() {
-        this.element = document.getElementById('screen-flash');
-    },
-    
-    trigger(type = 'danger') {
-        if (!this.element) return;
-        this.element.className = '';
-        void this.element.offsetWidth; // Trigger reflow
-        this.element.classList.add(`flash-${type}`);
-    }
-};
+const SUSPICIOUS_PORTS = new Set(CONFIG.suspiciousPorts);
 
 // ============================================================
 // State Management
@@ -187,9 +87,10 @@ const state = {
         wrong: 0,
         totalConfidence: 0
     },
-    trafficHistory: [],
-    alerts: [],
-    lastUpdate: { total: 0, benign: 0, malicious: 0, outlier: 0 }
+    logs: [],
+    messageRate: 0,
+    lastMessageTime: Date.now(),
+    latency: 0
 };
 
 // ============================================================
@@ -203,246 +104,185 @@ const elements = {
     benignCount: document.getElementById('benign-count'),
     benignPercent: document.getElementById('benign-percent'),
     maliciousCount: document.getElementById('malicious-count'),
-    maliciousCount2: document.getElementById('malicious-count-2'),
-    maliciousPercent: document.getElementById('malicious-percent'),
+    alertCount: document.getElementById('alert-count'),
     outlierCount: document.getElementById('outlier-count'),
     outlierPercent: document.getElementById('outlier-percent'),
-    threatPercent: document.getElementById('threat-percent'),
-    alertCount: document.getElementById('alert-count'),
-    alertsList: document.getElementById('alerts-list'),
+    systemLatency: document.getElementById('system-latency'),
+    alertsTable: document.getElementById('alerts-table'),
     newAlertsBadge: document.getElementById('new-alerts-badge'),
     kafkaStatus: document.getElementById('kafka-status'),
     modelStatus: document.getElementById('model-status'),
     mongodbStatus: document.getElementById('mongodb-status'),
     consumerStatus: document.getElementById('consumer-status'),
     accuracyRate: document.getElementById('accuracy-rate'),
-    avgConfidence: document.getElementById('avg-confidence'),
     throughputRate: document.getElementById('throughput-rate'),
     sessionDuration: document.getElementById('session-duration'),
-    accuracyBar: document.getElementById('accuracy-bar'),
-    confidenceBar: document.getElementById('confidence-bar'),
-    throughputBar: document.getElementById('throughput-bar')
+    avgConfidence: document.getElementById('avg-confidence'),
+    totalPredictions: document.getElementById('total-predictions')
 };
 
 // ============================================================
-// Charts
+// Charts (Dark Theme)
 // ============================================================
-let trafficMiniChart = null;
-let detectionBarChart = null;
+let trafficChart = null;
 let classificationChart = null;
-let threatGauge = null;
-let accuracyChart = null;
 
 function initCharts() {
-    // Traffic Multi-Line Chart (Benign, Malicious, Outlier)
-    const trafficCtx = document.getElementById('traffic-mini-chart');
-    if (trafficCtx) {
-        trafficMiniChart = new Chart(trafficCtx, {
-            type: 'line',
-            data: {
-                labels: [],
-                datasets: [
-                    {
-                        label: 'Benign',
-                        data: [],
-                        borderColor: CONFIG.colors.success,
-                        backgroundColor: 'rgba(40, 167, 69, 0.1)',
-                        fill: false,
-                        tension: 0.4,
-                        borderWidth: 2,
-                        pointRadius: 0
-                    },
-                    {
-                        label: 'Malicious',
-                        data: [],
-                        borderColor: CONFIG.colors.danger,
-                        backgroundColor: 'rgba(220, 53, 69, 0.1)',
-                        fill: false,
-                        tension: 0.4,
-                        borderWidth: 2,
-                        pointRadius: 0
-                    },
-                    {
-                        label: 'Outlier',
-                        data: [],
-                        borderColor: CONFIG.colors.warning,
-                        backgroundColor: 'rgba(255, 193, 7, 0.1)',
-                        fill: false,
-                        tension: 0.4,
-                        borderWidth: 2,
-                        pointRadius: 0
-                    }
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {
-                    mode: 'index',
-                    intersect: false
-                },
-                plugins: {
-                    legend: {
-                        display: true,
-                        position: 'top',
-                        labels: {
-                            boxWidth: 12,
-                            padding: 8,
-                            font: { size: 10 },
-                            usePointStyle: true
-                        }
-                    },
-                    tooltip: {
-                        enabled: true,
-                        callbacks: {
-                            title: (items) => items[0]?.label || '',
-                            label: (ctx) => `${ctx.dataset.label}: ${ctx.raw}`
-                        }
-                    }
-                },
-                scales: {
-                    x: {
-                        display: true,
-                        grid: { display: false },
-                        ticks: { font: { size: 9 }, maxTicksLimit: 6 }
-                    },
-                    y: {
-                        display: true,
-                        beginAtZero: true,
-                        grid: { color: 'rgba(0,0,0,0.05)' },
-                        ticks: { font: { size: 9 }, stepSize: 1 }
-                    }
-                }
-            }
-        });
+    if (typeof Chart === 'undefined') {
+        console.warn('Chart.js is not loaded; dashboard will run without charts.');
+        return;
     }
 
-    // Detection Bar Chart
-    const detectionCtx = document.getElementById('detection-bar-chart');
-    if (detectionCtx) {
-        detectionBarChart = new Chart(detectionCtx, {
-            type: 'bar',
-            data: {
-                labels: ['Benign', 'Malicious', 'Outlier'],
-                datasets: [{
-                    data: [0, 0, 0],
-                    backgroundColor: [CONFIG.colors.success, CONFIG.colors.danger, CONFIG.colors.warning],
-                    borderRadius: 4,
-                    maxBarThickness: 40
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    x: {
-                        grid: { display: false },
-                        ticks: { font: { size: 11 } }
-                    },
-                    y: {
-                        beginAtZero: true,
-                        grid: { color: 'rgba(0,0,0,0.05)' },
-                        ticks: { font: { size: 10 } }
-                    }
-                }
-            }
-        });
-    }
+    // Set Chart.js defaults for dark theme
+    Chart.defaults.color = CONFIG.chartColors.text;
+    Chart.defaults.borderColor = CONFIG.chartColors.grid;
 
-    // Classification Doughnut Chart
-    const classCtx = document.getElementById('classification-chart');
-    if (classCtx) {
-        classificationChart = new Chart(classCtx, {
-            type: 'doughnut',
-            data: {
-                labels: ['Benign', 'Malicious', 'Outlier'],
-                datasets: [{
-                    data: [1, 0, 0],
-                    backgroundColor: [CONFIG.colors.success, CONFIG.colors.danger, CONFIG.colors.warning],
-                    borderWidth: 0,
-                    cutout: '65%'
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        position: 'bottom',
-                        labels: { boxWidth: 12, padding: 15, font: { size: 11 } }
-                    }
-                }
-            }
-        });
-    }
-
-    // Threat Gauge (using doughnut)
-    const gaugeCtx = document.getElementById('threat-gauge');
-    if (gaugeCtx) {
-        threatGauge = new Chart(gaugeCtx, {
-            type: 'doughnut',
-            data: {
-                datasets: [{
-                    data: [0, 100],
-                    backgroundColor: [CONFIG.colors.danger, '#E9ECEF'],
-                    borderWidth: 0,
-                    circumference: 180,
-                    rotation: 270
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                cutout: '70%',
-                plugins: { legend: { display: false }, tooltip: { enabled: false } }
-            }
-        });
-    }
-
-    // Accuracy Line Chart
-    const accCtx = document.getElementById('accuracy-chart');
-    if (accCtx) {
-        accuracyChart = new Chart(accCtx, {
-            type: 'line',
-            data: {
-                labels: [],
-                datasets: [{
-                    label: 'Accuracy',
+    // Traffic Line Chart
+    const trafficCtx = document.getElementById('traffic-chart').getContext('2d');
+    trafficChart = new Chart(trafficCtx, {
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [
+                {
+                    label: 'Total',
                     data: [],
-                    borderColor: CONFIG.colors.primary,
-                    backgroundColor: 'rgba(139, 21, 56, 0.1)',
+                    borderColor: CONFIG.chartColors.total,
+                    backgroundColor: CONFIG.chartColors.totalBg,
+                    fill: false,
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
+                },
+                {
+                    label: 'Benign',
+                    data: [],
+                    borderColor: CONFIG.chartColors.benign,
+                    backgroundColor: CONFIG.chartColors.benignBg,
                     fill: true,
                     tension: 0.4,
                     borderWidth: 2,
-                    pointRadius: 2,
-                    pointBackgroundColor: CONFIG.colors.primary
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: false }
+                    pointRadius: 0,
+                    pointHoverRadius: 4
                 },
-                scales: {
-                    x: {
-                        grid: { display: false },
-                        ticks: { font: { size: 10 }, maxTicksLimit: 10 }
+                {
+                    label: 'Malicious',
+                    data: [],
+                    borderColor: CONFIG.chartColors.malicious,
+                    backgroundColor: CONFIG.chartColors.maliciousBg,
+                    fill: true,
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
+                },
+                {
+                    label: 'Outlier',
+                    data: [],
+                    borderColor: CONFIG.chartColors.outlier,
+                    backgroundColor: CONFIG.chartColors.outlierBg,
+                    fill: true,
+                    tension: 0.4,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+                intersect: false,
+                mode: 'index'
+            },
+            plugins: {
+                legend: {
+                    position: 'top',
+                    labels: {
+                        color: CONFIG.chartColors.text,
+                        usePointStyle: true,
+                        padding: 20
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#161b22',
+                    borderColor: '#30363d',
+                    borderWidth: 1,
+                    titleColor: '#e6edf3',
+                    bodyColor: '#8b949e',
+                    cornerRadius: 8,
+                    padding: 12
+                }
+            },
+            scales: {
+                x: {
+                    grid: {
+                        color: CONFIG.chartColors.grid,
+                        drawBorder: false
                     },
-                    y: {
-                        min: 0,
-                        max: 100,
-                        grid: { color: 'rgba(0,0,0,0.05)' },
-                        ticks: {
-                            font: { size: 10 },
-                            callback: v => v + '%'
-                        }
+                    ticks: { color: CONFIG.chartColors.text }
+                },
+                y: {
+                    beginAtZero: true,
+                    grid: {
+                        color: CONFIG.chartColors.grid,
+                        drawBorder: false
+                    },
+                    ticks: { color: CONFIG.chartColors.text },
+                    title: {
+                        display: true,
+                        text: 'Messages',
+                        color: CONFIG.chartColors.text
                     }
                 }
             }
-        });
-    }
+        }
+    });
+
+    // Classification Pie Chart
+    const classCtx = document.getElementById('classification-chart').getContext('2d');
+    classificationChart = new Chart(classCtx, {
+        type: 'doughnut',
+        data: {
+            labels: ['Benign', 'Malicious', 'Outlier'],
+            datasets: [{
+                data: [0, 0, 0],
+                backgroundColor: [
+                    CONFIG.chartColors.benign,
+                    CONFIG.chartColors.malicious,
+                    CONFIG.chartColors.outlier
+                ],
+                borderWidth: 0,
+                hoverOffset: 8
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '65%',
+            plugins: {
+                legend: {
+                    position: 'bottom',
+                    labels: {
+                        color: CONFIG.chartColors.text,
+                        usePointStyle: true,
+                        padding: 16
+                    }
+                },
+                tooltip: {
+                    backgroundColor: '#161b22',
+                    borderColor: '#30363d',
+                    borderWidth: 1,
+                    titleColor: '#e6edf3',
+                    bodyColor: '#8b949e',
+                    cornerRadius: 8,
+                    padding: 12
+                }
+            }
+        }
+    });
 }
 
 // ============================================================
@@ -451,6 +291,12 @@ function initCharts() {
 let socket = null;
 
 function initSocket() {
+    if (typeof io !== 'function') {
+        console.error('Socket.IO client is not loaded; real-time updates are disabled.');
+        updateConnectionStatus(false);
+        return;
+    }
+
     socket = io(CONFIG.socketUrl, {
         transports: ['websocket', 'polling'],
         reconnectionAttempts: 5,
@@ -458,14 +304,14 @@ function initSocket() {
     });
 
     socket.on('connect', () => {
-        console.log('✅ Connected to server');
+        console.log('Connected to server');
         state.connected = true;
         updateConnectionStatus(true);
         updateSystemStatus('consumer', true);
     });
 
     socket.on('disconnect', () => {
-        console.log('❌ Disconnected from server');
+        console.log('Disconnected from server');
         state.connected = false;
         updateConnectionStatus(false);
         updateSystemStatus('consumer', false);
@@ -476,12 +322,14 @@ function initSocket() {
         updateConnectionStatus(false);
     });
 
-    // Receive prediction results
     socket.on('prediction', (data) => {
         handlePrediction(data);
     });
 
-    // Receive system status updates
+    socket.on('prediction-history', (data) => {
+        renderPredictionHistory(data?.predictions || []);
+    });
+
     socket.on('system-status', (data) => {
         if (data.kafka !== undefined) updateSystemStatus('kafka', data.kafka);
         if (data.model !== undefined) updateSystemStatus('model', data.model);
@@ -489,113 +337,411 @@ function initSocket() {
         if (data.consumer !== undefined) updateSystemStatus('consumer', data.consumer);
     });
 
-    // Receive batch stats update
     socket.on('stats-update', (data) => {
         if (data.stats) {
             Object.assign(state.stats, data.stats);
-            updateAllDisplays();
+            updateStatsDisplay();
+
+            if (Number(state.stats.total || 0) === 0) {
+                state.logs = [];
+                updateLogsTable();
+            }
         }
     });
+}
+
+function ensureLogsFeedLayout() {
+    const currentContainer = elements.alertsTable;
+    if (!currentContainer) return;
+
+    if (currentContainer.tagName.toLowerCase() === 'tbody') {
+        const table = currentContainer.closest('table');
+        const cardBody = table?.closest('.card-body');
+        if (cardBody) {
+            const feed = document.createElement('div');
+            feed.id = 'alerts-table';
+            feed.className = 'logs-feed';
+            cardBody.innerHTML = '';
+            cardBody.appendChild(feed);
+            elements.alertsTable = feed;
+        }
+    }
+
+    if (elements.alertsTable) {
+        elements.alertsTable.classList.add('logs-feed');
+    }
 }
 
 // ============================================================
 // Event Handlers
 // ============================================================
+function normalizePredictionLabel(data) {
+    const nestedPredictionLabel = typeof data?.prediction === 'object'
+        ? (data?.prediction?.predicted_label || data?.prediction?.class_name)
+        : undefined;
+
+    const raw = String(
+        data?.normalized_label || nestedPredictionLabel || data?.prediction || data?.class_name || data?.predicted_label || 'unknown'
+    ).toLowerCase();
+
+    if (raw === 'normal') return 'benign';
+    if (raw === 'attack') return 'malicious';
+    return raw;
+}
+
+function toProbability(rawValue) {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) return null;
+    if (num <= 1) return Math.max(0, num);
+    return Math.max(0, Math.min(num / 100, 1));
+}
+
+function extractConfidenceScore(data) {
+    const candidates = [
+        data?.confidence,
+        data?.attack_score,
+        data?.score,
+        data?.prediction?.confidence,
+        data?.prediction?.attack_score,
+        data?.prediction?.score
+    ];
+
+    for (const candidate of candidates) {
+        const score = toProbability(candidate);
+        if (score !== null) return score;
+    }
+
+    return null;
+}
+
+function safeNumber(rawValue, fallback = 0) {
+    const num = Number(rawValue);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function safeInt(rawValue, fallback = null) {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.trunc(num);
+}
+
+function getFeatures(data) {
+    return data?.features && typeof data.features === 'object' ? data.features : {};
+}
+
+function getOperatorView(data) {
+    return data?.operator_view && typeof data.operator_view === 'object'
+        ? data.operator_view
+        : {};
+}
+
+function escapeHtml(rawValue) {
+    return String(rawValue ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+
+function buildStableAlias(rawValue, prefix) {
+    if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+        return `${prefix}-UNK`;
+    }
+
+    const text = String(rawValue).trim();
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+    }
+
+    const numeric = Math.abs(hash) % 1000;
+    return `${prefix}-${String(numeric).padStart(3, '0')}`;
+}
+
+function formatLogTime(data, operatorView) {
+    const rawTime = data?.event_time || data?.timestamp || data?._received_at;
+    if (rawTime !== undefined && rawTime !== null) {
+        const parsed = new Date(rawTime);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+        }
+    }
+
+    return operatorView.time || new Date().toLocaleTimeString('vi-VN');
+}
+
+function buildClassification(data, operatorView) {
+    if (typeof operatorView.class === 'string' && operatorView.class.trim()) {
+        return operatorView.class.trim();
+    }
+
+    const normalized = normalizePredictionLabel(data);
+    if (normalized === 'malicious') return 'Attack';
+    if (normalized === 'outlier') return 'Outlier';
+    return 'Normal';
+}
+
+function mapProtocolName(rawValue) {
+    if (typeof rawValue === 'string' && rawValue.trim()) {
+        const normalized = rawValue.trim().toUpperCase();
+        if (normalized === 'TCP' || normalized === 'UDP' || normalized === 'ICMP') {
+            return normalized;
+        }
+    }
+
+    const numeric = safeInt(rawValue);
+    return CONFIG.protocolMap[numeric] || 'Unknown';
+}
+
+function mapServiceName(destPort, protocolValue) {
+    const port = safeInt(destPort);
+    if (port === null) return 'Unknown Service';
+
+    const mapped = CONFIG.serviceMap[port];
+    if (mapped) return mapped;
+
+    const protocolName = mapProtocolName(protocolValue);
+    return protocolName !== 'Unknown' ? `${protocolName}/${port}` : `Port ${port}`;
+}
+
+function inferFallbackLevel(classification, score) {
+    const confidence = score ?? 0;
+
+    if (confidence >= CONFIG.thresholds.critical) return 'Critical';
+    if (confidence >= CONFIG.thresholds.high) return 'High';
+    if (confidence >= CONFIG.thresholds.medium) return 'Medium';
+    if (classification === 'Attack') return 'Medium';
+    return 'Low';
+}
+
+function inferFallbackReasons(features, score) {
+    const reasons = [];
+    const destPort = safeInt(features.dest_port);
+    const bytesIn = safeNumber(features.bytes_in);
+    const numPktsIn = safeNumber(features.num_pkts_in);
+    const numPktsOut = safeNumber(features.num_pkts_out);
+    const entropy = safeNumber(features.entropy);
+    const duration = safeNumber(features.duration);
+    const totalPackets = numPktsIn + numPktsOut;
+
+    if (SUSPICIOUS_PORTS.has(destPort)) reasons.push('suspicious_port');
+    if (totalPackets >= CONFIG.thresholds.packets) reasons.push('high_packet_rate');
+    if (bytesIn >= CONFIG.thresholds.bytesIn) reasons.push('large_inbound_transfer');
+    if (entropy > 0 && entropy <= CONFIG.thresholds.entropyLow) reasons.push('low_entropy_payload');
+    if (duration > 0 && duration <= 0.1 && totalPackets >= 100) reasons.push('short_burst_duration');
+    if ((score ?? 0) >= CONFIG.thresholds.high) reasons.push('elevated_attack_score');
+    else if ((score ?? 0) >= CONFIG.thresholds.medium) reasons.push('moderate_attack_score');
+
+    return reasons;
+}
+
+function inferFallbackBehavior(classification, serviceName, reasonCodes) {
+    const reasonSet = new Set(reasonCodes);
+    const namedService = serviceName !== 'Unknown Service' ? serviceName : 'destination service';
+
+    if (reasonSet.has('high_packet_rate') && reasonSet.has('suspicious_port')) {
+        return `Burst toward ${namedService}`;
+    }
+    if (reasonSet.has('short_burst_duration') || reasonSet.has('high_packet_rate')) {
+        return 'Packet burst';
+    }
+    if (reasonSet.has('large_inbound_transfer') && reasonSet.has('low_entropy_payload')) {
+        return 'Low-entropy bulk transfer';
+    }
+    if (reasonSet.has('large_inbound_transfer')) {
+        return 'Large inbound transfer';
+    }
+    if (reasonSet.has('suspicious_port')) {
+        return `Sensitive ${namedService} access`;
+    }
+    if (classification === 'Outlier') {
+        return 'Abnormal traffic pattern';
+    }
+    if (classification === 'Attack') {
+        return 'Suspicious traffic';
+    }
+    return 'Baseline traffic';
+}
+
+function inferFallbackAction(level, classification, serviceName, reasonCodes) {
+    const namedService = serviceName !== 'Unknown Service' ? serviceName : 'destination service';
+
+    if (level === 'Critical') {
+        return `Inspect ${namedService} immediately; isolate host and block source if repeated`;
+    }
+    if (level === 'High') {
+        return `Check ${namedService} logs and consider temporary rate-limit or block`;
+    }
+    if (level === 'Medium') {
+        if (classification === 'Outlier') {
+            return `Review ${namedService} and monitor the source for recurrence`;
+        }
+        return `Inspect ${namedService} access and monitor the source closely`;
+    }
+    if (classification === 'Normal' && reasonCodes.includes('within_normal_profile')) {
+        return 'Continue monitoring';
+    }
+    return 'Monitor this flow and collect more context';
+}
+
+function parseScorePercent(scoreText, fallbackPercent) {
+    const numeric = Number.parseFloat(String(scoreText || '').replace('%', ''));
+    if (Number.isFinite(numeric)) {
+        return Math.max(0, Math.min(100, numeric));
+    }
+    return Math.max(0, Math.min(100, fallbackPercent));
+}
+
+function formatReasonCodeLabel(reasonCode) {
+    const normalized = String(reasonCode || '').trim();
+    if (!normalized) return 'Unknown';
+
+    return normalized
+        .split('_')
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
+function renderReasonChips(reasonCodes) {
+    if (!Array.isArray(reasonCodes) || reasonCodes.length === 0) {
+        return '<span class="reason-chip">No context</span>';
+    }
+
+    return reasonCodes
+        .map((reasonCode) => `<span class="reason-chip">${escapeHtml(formatReasonCodeLabel(reasonCode))}</span>`)
+        .join('');
+}
+
+function buildOperatorLog(data) {
+    const operatorView = getOperatorView(data);
+    const features = getFeatures(data);
+    const scoreValue = extractConfidenceScore(data);
+    const classification = buildClassification(data, operatorView);
+    const level = operatorView.level || inferFallbackLevel(classification, scoreValue);
+    const destPort = data?.dest_port ?? features.dest_port;
+    const protocolValue = data?.protocol ?? features.proto;
+    const service = operatorView.service || mapServiceName(destPort, protocolValue);
+    const reasonCodes = Array.isArray(operatorView.reason_codes) && operatorView.reason_codes.length > 0
+        ? operatorView.reason_codes
+        : inferFallbackReasons(features, scoreValue);
+    const reason = operatorView.reason || (
+        reasonCodes.length > 0
+            ? reasonCodes.join(' + ')
+            : (classification === 'Normal' ? 'within_normal_profile' : 'model_flagged_traffic')
+    );
+    const scoreText = operatorView.score || `${Math.round((scoreValue ?? 0) * 100)}%`;
+    const scorePercent = parseScorePercent(scoreText, Math.round((scoreValue ?? 0) * 100));
+
+    return {
+        id: data?.id || data?.flow_id || data?._received_at || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        timestamp: formatLogTime(data, operatorView),
+        level,
+        classification,
+        source: operatorView.source || buildStableAlias(data?.src_ip ?? data?.source_ip ?? features.src_ip, 'SRC'),
+        destination: operatorView.destination || buildStableAlias(data?.dest_ip ?? data?.destination_ip ?? features.dest_ip, 'DST'),
+        service,
+        behavior: operatorView.behavior || inferFallbackBehavior(classification, service, reasonCodes),
+        reason,
+        reasonCodes,
+        scoreText,
+        scorePercent,
+        action: operatorView.action || inferFallbackAction(level, classification, service, reasonCodes)
+    };
+}
+
+function getLevelBadgeClass(level) {
+    switch (String(level || '').toLowerCase()) {
+        case 'critical':
+            return 'level-critical';
+        case 'high':
+            return 'level-high';
+        case 'medium':
+            return 'level-medium';
+        default:
+            return 'level-low';
+    }
+}
+
+function getClassificationBadgeClass(classification) {
+    switch (String(classification || '').toLowerCase()) {
+        case 'attack':
+            return 'class-attack';
+        case 'outlier':
+            return 'class-outlier';
+        default:
+            return 'class-normal';
+    }
+}
+
+function getScoreColor(log) {
+    if (log.level === 'Critical' || log.level === 'High' || log.classification === 'Attack') {
+        return '#f85149';
+    }
+    if (log.level === 'Medium' || log.classification === 'Outlier') {
+        return '#d29922';
+    }
+    return '#3fb950';
+}
+
 function handlePrediction(data) {
-    // Update stats
+    const now = Date.now();
+    state.latency = now - state.lastMessageTime;
+    state.lastMessageTime = now;
+    
     state.stats.total++;
     
-    const prediction = data.prediction || data.class_name || 'unknown';
+    const prediction = normalizePredictionLabel(data);
     if (prediction === 'benign') {
         state.stats.benign++;
     } else if (prediction === 'malicious') {
         state.stats.malicious++;
         state.stats.alerts++;
-        addAlert(data);
-        triggerMaliciousAlert(data);
     } else if (prediction === 'outlier') {
         state.stats.outlier++;
-        // Optional: Alert on outlier too (uncomment if needed)
-        // triggerOutlierAlert(data);
     }
     
-    // Track accuracy
     if (data.truth !== undefined) {
-        const pred = data.prediction || data.class_name;
-        if (pred === data.truth) {
+        if (data.prediction === data.truth || data.class_name === data.truth) {
             state.stats.correct++;
         } else {
             state.stats.wrong++;
         }
     }
     
-    // Track confidence
-    if (data.confidence) {
-        state.stats.totalConfidence += parseFloat(data.confidence);
+    const confidenceScore = extractConfidenceScore(data);
+    if (confidenceScore !== null) {
+        state.stats.totalConfidence += confidenceScore;
     }
     
-    // Update displays
-    updateAllDisplays();
+    // Incremental prepend: new record on top, old records move down
+    addLog(data, true);
+    
+    updateStatsDisplay();
+    updateLastUpdate();
 }
 
-function triggerMaliciousAlert(data) {
-    // Play sound alert
-    AudioAlert.playAlert('malicious');
-    
-    // Show toast notification
-    ToastManager.show({
-        type: 'malicious',
-        srcIp: data.src_ip || data.source_ip || 'Unknown',
-        destIp: data.dest_ip || data.destination_ip || 'Unknown',
-        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(0) : '0'
-    });
-    
-    // Screen flash effect
-    ScreenFlash.trigger('danger');
-    
-    // Shake the alerts panel
-    const alertsPanel = document.querySelector('.alerts-container')?.closest('.panel');
-    if (alertsPanel) {
-        alertsPanel.classList.add('panel-alert-shake');
-        setTimeout(() => alertsPanel.classList.remove('panel-alert-shake'), 500);
-    }
-    
-    // Pulse alert badge
-    const badge = elements.newAlertsBadge;
-    if (badge) {
-        badge.classList.add('alert-badge-pulse');
-        setTimeout(() => badge.classList.remove('alert-badge-pulse'), 2000);
-    }
-}
+function addLog(data, animate = true) {
+    const log = buildOperatorLog(data);
 
-function triggerOutlierAlert(data) {
-    AudioAlert.playAlert('outlier');
-    
-    ToastManager.show({
-        type: 'outlier',
-        srcIp: data.src_ip || data.source_ip || 'Unknown',
-        destIp: data.dest_ip || data.destination_ip || 'Unknown',
-        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(0) : '0'
-    });
-    
-    ScreenFlash.trigger('warning');
-}
-
-function addAlert(data) {
-    const alert = {
-        timestamp: new Date().toLocaleTimeString('vi-VN'),
-        type: data.prediction || data.class_name || 'malicious',
-        srcIp: data.src_ip || data.source_ip || 'N/A',
-        destIp: data.dest_ip || data.destination_ip || 'N/A',
-        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(0) : '0'
-    };
-    
-    state.alerts.unshift(alert);
-    if (state.alerts.length > CONFIG.maxAlerts) {
-        state.alerts.pop();
+    state.logs.unshift(log);
+    if (state.logs.length > CONFIG.maxLogs) {
+        state.logs.pop();
     }
-    
-    updateAlertsDisplay();
+
+    prependLogRow(log, animate);
+
+    const tbody = elements.alertsTable;
+    if (tbody) {
+        while (tbody.children.length > CONFIG.maxVisibleLogs) {
+            tbody.removeChild(tbody.lastElementChild);
+        }
+    }
 }
 
 // ============================================================
@@ -604,160 +750,240 @@ function addAlert(data) {
 function updateConnectionStatus(connected) {
     const el = elements.connectionStatus;
     if (!el) return;
-    
+
     if (connected) {
-        el.className = 'status-badge status-online';
-        el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Connected</span>';
+        el.className = 'badge bg-success px-3 py-2';
+        el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Đã kết nối</span>';
     } else {
-        el.className = 'status-badge status-offline';
-        el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Disconnected</span>';
+        el.className = 'badge bg-danger px-3 py-2';
+        el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Mất kết nối</span>';
     }
 }
 
 function updateSystemStatus(system, online) {
-    const statusMap = {
+    const statusElements = {
         kafka: elements.kafkaStatus,
         model: elements.modelStatus,
         mongodb: elements.mongodbStatus,
         consumer: elements.consumerStatus
     };
     
-    const el = statusMap[system];
-    if (!el) return;
-    
-    if (online) {
-        el.className = 'system-status online';
-        el.innerHTML = '<span class="status-dot"></span>Online';
-    } else {
-        el.className = 'system-status';
-        el.innerHTML = '<span class="status-dot"></span>Offline';
+    const el = statusElements[system];
+    if (el) {
+        el.className = online ? 'badge bg-success' : 'badge bg-danger';
+        el.textContent = online ? 'Online' : 'Offline';
     }
 }
 
-function updateAllDisplays() {
-    const { total, benign, malicious, outlier, alerts, correct, wrong, totalConfidence } = state.stats;
-    
-    // Update counters
-    if (elements.totalTraffic) elements.totalTraffic.textContent = total.toLocaleString();
-    if (elements.benignCount) elements.benignCount.textContent = benign.toLocaleString();
-    if (elements.maliciousCount) elements.maliciousCount.textContent = malicious.toLocaleString();
-    if (elements.maliciousCount2) elements.maliciousCount2.textContent = malicious.toLocaleString();
-    if (elements.outlierCount) elements.outlierCount.textContent = outlier.toLocaleString();
-    if (elements.alertCount) elements.alertCount.textContent = alerts.toLocaleString();
-    
-    // Update percentages
-    if (total > 0) {
-        const benignPct = ((benign / total) * 100).toFixed(1);
-        const maliciousPct = ((malicious / total) * 100).toFixed(1);
-        const outlierPct = ((outlier / total) * 100).toFixed(1);
-        const threatPct = (((malicious + outlier) / total) * 100).toFixed(0);
-        
-        if (elements.benignPercent) elements.benignPercent.textContent = benignPct + '%';
-        if (elements.maliciousPercent) elements.maliciousPercent.textContent = maliciousPct + '%';
-        if (elements.outlierPercent) elements.outlierPercent.textContent = outlierPct + '%';
-        if (elements.threatPercent) elements.threatPercent.textContent = threatPct;
-        
-        // Update threat gauge
-        if (threatGauge) {
-            const pct = parseFloat(threatPct);
-            threatGauge.data.datasets[0].data = [pct, 100 - pct];
-            threatGauge.update('none');
-        }
-    }
-    
-    // Update accuracy
-    const totalPred = correct + wrong;
-    if (totalPred > 0) {
-        const accuracy = ((correct / totalPred) * 100).toFixed(1);
-        if (elements.accuracyRate) elements.accuracyRate.textContent = accuracy + '%';
-        if (elements.accuracyBar) elements.accuracyBar.style.width = accuracy + '%';
-    }
-    
-    // Update avg confidence
-    if (total > 0) {
-        const avgConf = ((totalConfidence / total) * 100).toFixed(1);
-        if (elements.avgConfidence) elements.avgConfidence.textContent = avgConf + '%';
-        if (elements.confidenceBar) elements.confidenceBar.style.width = avgConf + '%';
-    }
-    
-    // Update classification chart
-    if (classificationChart) {
-        const data = [benign || 1, malicious, outlier];
-        classificationChart.data.datasets[0].data = data;
-        classificationChart.update('none');
-    }
-    
-    // Update detection bar chart
-    if (detectionBarChart) {
-        detectionBarChart.data.datasets[0].data = [benign, malicious, outlier];
-        detectionBarChart.update('none');
-    }
-    
-    // Update last update time
+function updateLastUpdate() {
     if (elements.lastUpdate) {
         elements.lastUpdate.textContent = new Date().toLocaleTimeString('vi-VN');
     }
+}
+
+function updateStatsDisplay() {
+    const { total, benign, malicious, outlier, alerts, correct, wrong, totalConfidence } = state.stats;
     
-    // Update alerts badge
-    if (elements.newAlertsBadge) {
-        elements.newAlertsBadge.textContent = alerts;
+    animateValue(elements.totalTraffic, total);
+    animateValue(elements.benignCount, benign);
+    animateValue(elements.maliciousCount, malicious);
+    animateValue(elements.outlierCount, outlier);
+    animateValue(elements.alertCount, alerts);
+    
+    if (elements.systemLatency) {
+        elements.systemLatency.textContent = state.latency > 0 ? Math.min(state.latency, 999) : 0;
+    }
+    
+    if (total > 0) {
+        if (elements.benignPercent) elements.benignPercent.textContent = ((benign / total) * 100).toFixed(1) + '%';
+        if (elements.outlierPercent) elements.outlierPercent.textContent = ((outlier / total) * 100).toFixed(1) + '%';
+    }
+    
+    const totalPredictions = correct + wrong;
+    if (totalPredictions > 0 && elements.accuracyRate) {
+        elements.accuracyRate.textContent = ((correct / totalPredictions) * 100).toFixed(1) + '%';
+    }
+    
+    if (total > 0 && elements.avgConfidence) {
+        elements.avgConfidence.textContent = ((totalConfidence / total) * 100).toFixed(1) + '%';
+    }
+    
+    if (elements.totalPredictions) {
+        elements.totalPredictions.textContent = total.toLocaleString();
+    }
+    
+    if (classificationChart) {
+        classificationChart.data.datasets[0].data = [benign, malicious, outlier];
+        classificationChart.update('none');
     }
 }
 
-function updateAlertsDisplay() {
-    const container = elements.alertsList;
-    if (!container) return;
+function animateValue(element, value) {
+    if (!element) return;
+    const current = parseInt(element.textContent) || 0;
+    if (current !== value) {
+        element.textContent = value.toLocaleString();
+
+        const now = Date.now();
+        const lastFlash = Number(element.dataset.lastFlashTs || 0);
+        if (now - lastFlash > 300) {
+            element.dataset.lastFlashTs = String(now);
+            element.classList.remove('flash-soft');
+            void element.offsetWidth;
+            element.classList.add('flash-soft');
+        }
+    }
+}
+
+// Live Logs Table (Figma: all traffic, Malicious rows in red)
+function updateLogsTable() {
+    const tbody = elements.alertsTable;
+    if (!tbody) return;
+
+    ensureLogsFeedLayout();
     
-    if (state.alerts.length === 0) {
-        container.innerHTML = `
-            <div class="alert-empty">
-                <i class="bi bi-inbox"></i>
-                <p>No alerts yet</p>
-            </div>
-        `;
+    if (state.logs.length === 0) {
+        showEmptyLogsPlaceholder(tbody);
         return;
     }
+
+    tbody.textContent = '';
+    const fragment = document.createDocumentFragment();
+    state.logs.slice(0, CONFIG.maxVisibleLogs).forEach((log) => {
+        fragment.appendChild(createLogRowElement(log, false));
+    });
+    tbody.appendChild(fragment);
     
-    container.innerHTML = state.alerts.slice(0, 20).map(alert => `
-        <div class="alert-item" style="animation: slideIn 0.3s ease">
-            <div class="alert-type type-${alert.type}"></div>
-            <div class="alert-content">
-                <div class="alert-text">${alert.srcIp} → ${alert.destIp}</div>
-                <div class="alert-time">${alert.timestamp}</div>
+    if (elements.newAlertsBadge) {
+        elements.newAlertsBadge.textContent = `${state.stats.alerts} mới`;
+    }
+}
+
+function showEmptyLogsPlaceholder(tbody) {
+    tbody.innerHTML = `
+        <div class="logs-empty logs-placeholder-row">
+            <i class="bi bi-inbox fs-4"></i>
+            <div>
+                <div class="fw-semibold">Chưa có sự kiện mới</div>
+                <small class="text-secondary">Dòng sự kiện sẽ xuất hiện ở đây theo dạng feed, không cần kéo ngang</small>
             </div>
-            <div class="alert-conf">${alert.confidence}%</div>
         </div>
-    `).join('');
+    `;
+}
+
+function createLogRowElement(log, animate = false) {
+    const cardClass = log.classification === 'Attack'
+        ? 'log-card--attack'
+        : (log.classification === 'Outlier' ? 'log-card--outlier' : 'log-card--normal');
+    const levelClass = getLevelBadgeClass(log.level);
+    const classificationClass = getClassificationBadgeClass(log.classification);
+    const confColor = getScoreColor(log);
+
+    const article = document.createElement('article');
+    article.className = `alert-row log-card ${cardClass} ${animate ? 'alert-row-enter' : ''}`.trim();
+    article.innerHTML = `
+        <div class="log-card-main">
+            <div class="log-card-top">
+                <div class="log-badge-row">
+                    <span class="log-time-chip">${escapeHtml(log.timestamp)}</span>
+                    <span class="badge ${levelClass}">${escapeHtml(log.level)}</span>
+                    <span class="badge ${classificationClass}">${escapeHtml(log.classification)}</span>
+                    <span class="service-chip">${escapeHtml(log.service)}</span>
+                </div>
+                <div class="log-score-panel">
+                    <span class="log-section-label">Risk Score</span>
+                    <div class="log-score-row">
+                        <div class="confidence-bar score-meter">
+                            <div class="confidence-bar-fill" style="width: ${log.scorePercent}%; background: ${confColor}"></div>
+                        </div>
+                        <small class="font-monospace score-value" style="color: ${confColor}">${escapeHtml(log.scoreText)}</small>
+                    </div>
+                </div>
+            </div>
+            <div class="log-route">
+                <span class="alias-chip font-monospace">${escapeHtml(log.source)}</span>
+                <span class="route-arrow">
+                    <i class="bi bi-arrow-right"></i>
+                </span>
+                <span class="alias-chip font-monospace">${escapeHtml(log.destination)}</span>
+            </div>
+            <div class="log-detail-grid">
+                <div class="log-detail-block">
+                    <span class="log-section-label">Observed Behavior</span>
+                    <div class="log-behavior-text">${escapeHtml(log.behavior)}</div>
+                </div>
+                <div class="log-detail-block">
+                    <span class="log-section-label">Detection Signals</span>
+                    <div class="reason-list" title="${escapeHtml(log.reason)}">
+                        ${renderReasonChips(log.reasonCodes)}
+                    </div>
+                </div>
+            </div>
+        </div>
+        <aside class="log-action-panel">
+            <span class="log-section-label">Recommended Action</span>
+            <div class="action-text" title="${escapeHtml(log.action)}">${escapeHtml(log.action)}</div>
+            <div class="log-secondary-text">Review this event in context before applying permanent blocking.</div>
+        </aside>
+    `;
+    return article;
+}
+
+function prependLogRow(log, animate = true) {
+    const tbody = elements.alertsTable;
+    if (!tbody) return;
+
+    ensureLogsFeedLayout();
+
+    const placeholder = tbody.querySelector('.logs-placeholder-row');
+    if (placeholder) {
+        placeholder.remove();
+    }
+
+    const row = createLogRowElement(log, animate);
+    tbody.insertBefore(row, tbody.firstChild);
+}
+
+function renderPredictionHistory(predictions) {
+    if (!Array.isArray(predictions)) return;
+
+    if (predictions.length === 0) {
+        if (state.logs.length === 0) {
+            updateLogsTable();
+        }
+        return;
+    }
+
+    const mapped = predictions.slice(0, CONFIG.maxLogs).map((item) => buildOperatorLog(item));
+
+    state.logs = mapped;
+    updateLogsTable();
 }
 
 // ============================================================
-// Periodic Updates
+// Traffic Chart Update
 // ============================================================
-let updateInterval = null;
+let chartUpdateInterval = null;
+let lastChartUpdate = { total: 0, benign: 0, malicious: 0, outlier: 0 };
 
-function startPeriodicUpdates() {
-    updateInterval = setInterval(() => {
+function startChartUpdates() {
+    chartUpdateInterval = setInterval(() => {
         const now = new Date().toLocaleTimeString('vi-VN', { 
             hour: '2-digit', 
             minute: '2-digit', 
             second: '2-digit' 
         });
         
-        // Calculate delta for each category
-        const deltaTotal = state.stats.total - state.lastUpdate.total;
-        const deltaBenign = state.stats.benign - state.lastUpdate.benign;
-        const deltaMalicious = state.stats.malicious - state.lastUpdate.malicious;
-        const deltaOutlier = state.stats.outlier - state.lastUpdate.outlier;
+        const deltaTotal = state.stats.total - lastChartUpdate.total;
+        const deltaBenign = state.stats.benign - lastChartUpdate.benign;
+        const deltaMalicious = state.stats.malicious - lastChartUpdate.malicious;
+        const deltaOutlier = state.stats.outlier - lastChartUpdate.outlier;
         
-        // Update traffic rate
-        if (elements.trafficRate) elements.trafficRate.textContent = deltaTotal;
+        state.messageRate = deltaTotal;
+        if (elements.trafficRate) elements.trafficRate.textContent = `${deltaTotal} msg/s`;
         if (elements.throughputRate) elements.throughputRate.textContent = deltaTotal;
-        if (elements.throughputBar) {
-            const pct = Math.min(deltaTotal * 5, 100);
-            elements.throughputBar.style.width = pct + '%';
-        }
         
-        // Update session duration
+        // Session duration
         const elapsed = Math.floor((Date.now() - state.startTime) / 1000);
         const minutes = Math.floor(elapsed / 60);
         const seconds = elapsed % 60;
@@ -765,39 +991,22 @@ function startPeriodicUpdates() {
             elements.sessionDuration.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
         }
         
-        // Update traffic chart with 3 categories
-        if (trafficMiniChart) {
-            trafficMiniChart.data.labels.push(now);
-            trafficMiniChart.data.datasets[0].data.push(deltaBenign);    // Benign (green)
-            trafficMiniChart.data.datasets[1].data.push(deltaMalicious); // Malicious (red)
-            trafficMiniChart.data.datasets[2].data.push(deltaOutlier);   // Outlier (yellow)
+        if (trafficChart) {
+            trafficChart.data.labels.push(now);
+            trafficChart.data.datasets[0].data.push(deltaTotal);
+            trafficChart.data.datasets[1].data.push(deltaBenign);
+            trafficChart.data.datasets[2].data.push(deltaMalicious);
+            trafficChart.data.datasets[3].data.push(deltaOutlier);
             
-            if (trafficMiniChart.data.labels.length > CONFIG.maxDataPoints) {
-                trafficMiniChart.data.labels.shift();
-                trafficMiniChart.data.datasets[0].data.shift();
-                trafficMiniChart.data.datasets[1].data.shift();
-                trafficMiniChart.data.datasets[2].data.shift();
+            if (trafficChart.data.labels.length > CONFIG.maxDataPoints) {
+                trafficChart.data.labels.shift();
+                trafficChart.data.datasets.forEach(ds => ds.data.shift());
             }
-            trafficMiniChart.update('none');
+            
+            trafficChart.update('none');
         }
         
-        // Update accuracy chart
-        if (accuracyChart) {
-            const totalPred = state.stats.correct + state.stats.wrong;
-            const acc = totalPred > 0 ? ((state.stats.correct / totalPred) * 100).toFixed(1) : 0;
-            
-            accuracyChart.data.labels.push(now);
-            accuracyChart.data.datasets[0].data.push(parseFloat(acc));
-            
-            if (accuracyChart.data.labels.length > CONFIG.maxDataPoints) {
-                accuracyChart.data.labels.shift();
-                accuracyChart.data.datasets[0].data.shift();
-            }
-            accuracyChart.update('none');
-        }
-        
-        // Save for next delta
-        state.lastUpdate = { ...state.stats };
+        lastChartUpdate = { ...state.stats };
         
     }, 1000);
 }
@@ -820,84 +1029,81 @@ async function checkSystemStatus() {
 }
 
 // ============================================================
-// Demo Mode (for testing)
+// Range Buttons (1m, 5m, 15m)
+// ============================================================
+function initRangeButtons() {
+    document.querySelectorAll('[data-range]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            document.querySelectorAll('[data-range]').forEach(b => b.classList.remove('active'));
+            e.target.classList.add('active');
+            
+            const range = e.target.dataset.range;
+            switch (range) {
+                case '1m':
+                    CONFIG.maxDataPoints = 60;
+                    break;
+                case '5m':
+                    CONFIG.maxDataPoints = 300;
+                    break;
+                case '15m':
+                    CONFIG.maxDataPoints = 900;
+                    break;
+            }
+        });
+    });
+}
+
+// ============================================================
+// Demo Mode
 // ============================================================
 function startDemoMode() {
-    console.log('🎮 Demo mode started');
+    console.log('Starting demo mode...');
     
-    const types = ['benign', 'malicious', 'outlier'];
-    const weights = [0.7, 0.2, 0.1];
+    updateSystemStatus('kafka', true);
+    updateSystemStatus('model', true);
+    updateSystemStatus('mongodb', true);
+    updateSystemStatus('consumer', true);
+    updateConnectionStatus(true);
     
     setInterval(() => {
-        const rand = Math.random();
-        let type = 'benign';
-        let cumWeight = 0;
-        
-        for (let i = 0; i < types.length; i++) {
-            cumWeight += weights[i];
-            if (rand < cumWeight) {
-                type = types[i];
-                break;
-            }
-        }
+        const types = ['benign', 'benign', 'benign', 'malicious', 'outlier'];
+        const type = types[Math.floor(Math.random() * types.length)];
+        const protocols = ['TCP', 'UDP', 'ICMP'];
         
         handlePrediction({
-            class_name: type,
             prediction: type,
-            confidence: (0.6 + Math.random() * 0.35).toFixed(2),
-            src_ip: `192.168.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`,
-            dest_ip: `10.0.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}`,
+            class_name: type,
+            confidence: (0.7 + Math.random() * 0.3).toFixed(2),
+            src_ip: `192.168.1.${Math.floor(Math.random() * 255)}`,
+            dest_ip: `10.0.0.${Math.floor(Math.random() * 255)}`,
+            protocol: protocols[Math.floor(Math.random() * protocols.length)],
             truth: type
         });
-    }, 500);
+    }, 200);
 }
 
 // ============================================================
 // Initialize
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
-    console.log('🚀 Initializing NIDS Dashboard...');
+    console.log('NIDS Dashboard initializing...');
     
-    // Initialize alert systems
-    AudioAlert.init();
-    ToastManager.init();
-    ScreenFlash.init();
-    
-    // Initialize charts
+    ensureLogsFeedLayout();
     initCharts();
-    
-    // Initialize Socket.IO
     initSocket();
-    
-    // Start periodic updates
-    startPeriodicUpdates();
-    
-    // Check system status
+    startChartUpdates();
+    initRangeButtons();
     checkSystemStatus();
     setInterval(checkSystemStatus, 30000);
     
-    // Alert sound toggle listener
-    const soundToggle = document.getElementById('alert-sound-toggle');
-    if (soundToggle) {
-        soundToggle.addEventListener('change', (e) => {
-            AudioAlert.toggle(e.target.checked);
-            console.log(`🔊 Sound alerts ${e.target.checked ? 'enabled' : 'disabled'}`);
-        });
-    }
-    
-    // Uncomment for demo mode
+    // Demo mode disabled - using real data from Kafka consumer
     // startDemoMode();
     
-    console.log('✅ Dashboard ready');
-    console.log('🔔 Click anywhere to enable sound alerts');
+    console.log('Dashboard ready');
 });
 
-// Export for console access
 window.nidsDashboard = {
     state,
     startDemoMode,
-    socket,
-    AudioAlert,
-    ToastManager,
-    ScreenFlash
+    socket
 };

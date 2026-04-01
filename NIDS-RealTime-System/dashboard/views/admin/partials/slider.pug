@@ -1,7 +1,52 @@
-aside.sider.bg-dark.text-white.border-end.min-vh-100
-    .inner-menu.p-3
-        ul.nav.nav-pills.flex-column.gap-1
+aside.sidebar.d-flex.flex-column
+    //- Logo Section
+    .sidebar-brand.p-4.border-bottom.border-secondary
+        a.d-flex.align-items-center.gap-3.text-decoration-none(href=`${prefixAdmin}/dashboard`)
+            .logo-icon
+                i.bi.bi-shield-check
+            div
+                h6.mb-0.text-white.fw-semibold NIDS
+                small.text-secondary Security Monitor
+
+    //- Navigation
+    nav.flex-grow-1.p-3
+        ul.nav.flex-column.gap-1
             li.nav-item
-                a.nav-link.text-white.d-flex.align-items-center.gap-2(href=`${prefixAdmin}/dashboard`)
+                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
+                    href=`${prefixAdmin}/dashboard`
+                    class=(currentRoute === 'dashboard' ? 'active' : '')
+                )
                     i.bi.bi-speedometer2
                     span Tổng quan
+            li.nav-item
+                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
+                    href=`${prefixAdmin}/suspected-attacks`
+                    class=(currentRoute === 'suspected-attacks' ? 'active' : '')
+                )
+                    i.bi.bi-exclamation-octagon
+                    span Nghi ngờ tấn công
+            li.nav-item
+                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
+                    href=`${prefixAdmin}/attack-simulation`
+                    class=(currentRoute === 'attack-simulation' ? 'active' : '')
+                )
+                    i.bi.bi-lightning-charge
+                    span Giả lập tấn công
+            li.nav-item
+                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
+                    href=`${prefixAdmin}/dashboard`
+                )
+                    i.bi.bi-gear
+                    span Cấu hình Model
+            li.nav-item
+                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
+                    href=`${prefixAdmin}/dashboard`
+                )
+                    i.bi.bi-file-earmark-text
+                    span Báo cáo
+
+    //- System Status Footer
+    .p-3.border-top.border-secondary
+        .d-flex.align-items-center.gap-2.px-3.py-2
+            .status-dot.bg-success
+            small.text-secondary System Online
