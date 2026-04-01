@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # Zookeeper - Required for Kafka
   zookeeper:
@@ -71,6 +69,41 @@ services:
     networks:
       - nids-network
 
+  # Dashboard service for realtime monitoring
+  dashboard:
+    image: node:20-alpine
+    container_name: nids-dashboard
+    working_dir: /app/dashboard
+    command: sh -c "npm install --no-fund --no-audit && npm start"
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+    ports:
+      - "3000:3000"
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/stats >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  # Redis for online feature store
+  redis:
+    image: redis:7.2-alpine
+    container_name: nids-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   # MongoDB for storing alerts
   mongodb:
     image: mongo:7.0
@@ -91,6 +124,238 @@ services:
       timeout: 5s
       retries: 5
 
+  # Elasticsearch for event log search and analytics
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+    container_name: nids-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  # MLflow Tracking + Registry server
+  mlflow:
+    image: python:3.11-slim
+    container_name: nids-mlflow
+    working_dir: /app
+    command: >
+      bash -lc "pip install --no-cache-dir mlflow pymysql &&
+      mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlflow/artifacts"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+    networks:
+      - nids-network
+
+  # Flink runtime (scalable stream processing)
+  flink-jobmanager:
+    image: flink:1.19.1-scala_2.12-java17
+    container_name: nids-flink-jobmanager
+    command: jobmanager
+    ports:
+      - "8081:8081"
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: flink-jobmanager
+    networks:
+      - nids-network
+
+  flink-taskmanager:
+    image: flink:1.19.1-scala_2.12-java17
+    container_name: nids-flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+    environment:
+      - |
+        FLINK_PROPERTIES=
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 4
+    networks:
+      - nids-network
+
+  # Inference API service
+  inference-api:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-inference-api
+    command: python -m serving.api --host 0.0.0.0 --port 8000 --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
+      NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      NIDS_REDIS_URL: redis://redis:6379/0
+      NIDS_MODEL_ACTIVE_PATH: /app/ml/model_store/active_model.keras
+      NIDS_MODEL_SCALER_PATH: /app/ml/model_store/active_scaler.joblib
+      NIDS_MODEL_METADATA_PATH: /app/ml/model_store/active_metadata.json
+      NIDS_MODEL_SEED_PATH: /bootstrap/seed_model.keras
+      NIDS_MODEL_SEED_SCALER_PATH: /bootstrap/seed_scaler.joblib
+      NIDS_MODEL_SEED_METADATA_PATH: /bootstrap/seed_metadata.json
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - ..:/app
+      - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
+      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
+    networks:
+      - nids-network
+
+  # Flink Python job driver (uses PyFlink API)
+  flink-pipeline:
+    build:
+      context: ..
+      dockerfile: Dockerfile.flink
+    image: nids-flink:local
+    container_name: nids-flink-pipeline
+    command: python -m streaming.flink_job --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_INFERENCE_BASE_URL: http://inference-api:8000
+      NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
+      NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      NIDS_REDIS_URL: redis://redis:6379/0
+      NIDS_MODEL_SEED_PATH: /bootstrap/seed_model.keras
+      NIDS_MODEL_SEED_SCALER_PATH: /bootstrap/seed_scaler.joblib
+      NIDS_MODEL_SEED_METADATA_PATH: /bootstrap/seed_metadata.json
+    depends_on:
+      kafka:
+        condition: service_healthy
+      inference-api:
+        condition: service_started
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
+  # Prediction consumer for decision engine
+  inference-worker:
+    image: nids-app:local
+    container_name: nids-inference-worker
+    command: python -m orchestration.async_inference_worker --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_INFERENCE_BASE_URL: http://inference-api:8000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      inference-api:
+        condition: service_started
+      flink-pipeline:
+        condition: service_started
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
+  # Prediction consumer for decision engine
+  prediction-consumer:
+    image: nids-app:local
+    container_name: nids-prediction-consumer
+    command: python -m orchestration.prediction_consumer --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
+      NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      NIDS_REDIS_URL: redis://redis:6379/0
+      NIDS_DASHBOARD_URL: http://dashboard:3000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      dashboard:
+        condition: service_healthy
+      inference-worker:
+        condition: service_started
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
+  # Synthetic traffic producer to keep pipeline realtime
+  traffic-producer:
+    image: nids-app:local
+    container_name: nids-traffic-producer
+    command: >
+      python -m ingestion.kafka_producer
+      --config /app/configs/system_config.yaml
+      --mode random
+      --min-rate 1
+      --max-rate 20
+      --count 0
+      --malicious-ratio 0.25
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+      - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
+      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
+    networks:
+      - nids-network
+
+  # Continuous learning orchestrator
+  continuous-learning:
+    image: nids-app:local
+    container_name: nids-continuous-learning
+    command: python -m orchestration.continuous_learning --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_INFERENCE_BASE_URL: http://inference-api:8000
+      NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
+      NIDS_MLFLOW_URI: http://mlflow:5000
+      NIDS_ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      NIDS_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      inference-api:
+        condition: service_started
+      mlflow:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+
   # Init container for creating Kafka topics
   kafka-init:
     image: confluentinc/cp-kafka:7.5.0
@@ -110,17 +375,32 @@ services:
       
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
         --topic network-traffic-raw \
-        --partitions 3 \
+        --partitions 6 \
+        --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
+        --topic network-traffic-features \
+        --partitions 6 \
         --replication-factor 1
 
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
         --topic network-traffic-predictions \
+        --partitions 6 \
+        --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
+        --topic network-traffic-errors \
         --partitions 3 \
         --replication-factor 1
 
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
-        --topic network-alerts \
-        --partitions 1 \
+        --topic network-traffic-alerts \
+        --partitions 3 \
+        --replication-factor 1
+
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 \
+        --topic network-model-retrain \
+        --partitions 3 \
         --replication-factor 1
 
       echo 'Topics created successfully!'
@@ -134,6 +414,8 @@ volumes:
   zookeeper-logs:
   kafka-data:
   mongodb-data:
+  elasticsearch-data:
+  mlflow-data:
 
 networks:
   nids-network:

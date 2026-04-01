@@ -11,6 +11,7 @@ const CONFIG = {
     socketUrl: window.location.origin,
     maxDataPoints: 60,
     maxLogs: 50,
+    maxVisibleLogs: 20,
     updateInterval: 1000,
     chartColors: {
         benign: 'rgba(63, 185, 80, 1)',
@@ -83,6 +84,11 @@ let trafficChart = null;
 let classificationChart = null;
 
 function initCharts() {
+    if (typeof Chart === 'undefined') {
+        console.warn('Chart.js is not loaded; dashboard will run without charts.');
+        return;
+    }
+
     // Set Chart.js defaults for dark theme
     Chart.defaults.color = CONFIG.chartColors.text;
     Chart.defaults.borderColor = CONFIG.chartColors.grid;
@@ -241,6 +247,12 @@ function initCharts() {
 let socket = null;
 
 function initSocket() {
+    if (typeof io !== 'function') {
+        console.error('Socket.IO client is not loaded; real-time updates are disabled.');
+        updateConnectionStatus(false);
+        return;
+    }
+
     socket = io(CONFIG.socketUrl, {
         transports: ['websocket', 'polling'],
         reconnectionAttempts: 5,
@@ -270,6 +282,10 @@ function initSocket() {
         handlePrediction(data);
     });
 
+    socket.on('prediction-history', (data) => {
+        renderPredictionHistory(data?.predictions || []);
+    });
+
     socket.on('system-status', (data) => {
         if (data.kafka !== undefined) updateSystemStatus('kafka', data.kafka);
         if (data.model !== undefined) updateSystemStatus('model', data.model);
@@ -281,6 +297,11 @@ function initSocket() {
         if (data.stats) {
             Object.assign(state.stats, data.stats);
             updateStatsDisplay();
+
+            if (Number(state.stats.total || 0) === 0) {
+                state.logs = [];
+                updateLogsTable();
+            }
         }
     });
 }
@@ -288,6 +309,45 @@ function initSocket() {
 // ============================================================
 // Event Handlers
 // ============================================================
+function normalizePredictionLabel(data) {
+    const nestedPredictionLabel = typeof data?.prediction === 'object'
+        ? (data?.prediction?.predicted_label || data?.prediction?.class_name)
+        : undefined;
+
+    const raw = String(
+        data?.normalized_label || nestedPredictionLabel || data?.prediction || data?.class_name || data?.predicted_label || 'unknown'
+    ).toLowerCase();
+
+    if (raw === 'normal') return 'benign';
+    if (raw === 'attack') return 'malicious';
+    return raw;
+}
+
+function toProbability(rawValue) {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) return null;
+    if (num <= 1) return Math.max(0, num);
+    return Math.max(0, Math.min(num / 100, 1));
+}
+
+function extractConfidenceScore(data) {
+    const candidates = [
+        data?.confidence,
+        data?.attack_score,
+        data?.score,
+        data?.prediction?.confidence,
+        data?.prediction?.attack_score,
+        data?.prediction?.score
+    ];
+
+    for (const candidate of candidates) {
+        const score = toProbability(candidate);
+        if (score !== null) return score;
+    }
+
+    return null;
+}
+
 function handlePrediction(data) {
     const now = Date.now();
     state.latency = now - state.lastMessageTime;
@@ -295,7 +355,7 @@ function handlePrediction(data) {
     
     state.stats.total++;
     
-    const prediction = data.prediction || data.class_name || 'unknown';
+    const prediction = normalizePredictionLabel(data);
     if (prediction === 'benign') {
         state.stats.benign++;
     } else if (prediction === 'malicious') {
@@ -313,33 +373,51 @@ function handlePrediction(data) {
         }
     }
     
-    if (data.confidence) {
-        state.stats.totalConfidence += parseFloat(data.confidence);
+    const confidenceScore = extractConfidenceScore(data);
+    if (confidenceScore !== null) {
+        state.stats.totalConfidence += confidenceScore;
     }
     
-    // Add to Live Logs (all traffic, not just alerts)
-    addLog(data, prediction);
+    // Incremental prepend: new record on top, old records move down
+    addLog(data, prediction, true);
     
     updateStatsDisplay();
     updateLastUpdate();
 }
 
-function addLog(data, prediction) {
+function addLog(data, prediction, animate = true) {
+    const confidenceScore = extractConfidenceScore(data);
+    const confidencePercent = confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0';
+    const features = data.features && typeof data.features === 'object' ? data.features : {};
+    const srcIp = data.src_ip ?? data.source_ip ?? features.src_ip ?? 'N/A';
+    const destIp = data.dest_ip ?? data.destination_ip ?? features.dest_ip ?? 'N/A';
+    const protocol = data.protocol ?? features.proto ?? 'TCP';
+    const ts = data.event_time || data.timestamp || Date.now();
+    const tsText = new Date(ts).toLocaleTimeString('vi-VN');
+
     const log = {
-        timestamp: new Date().toLocaleTimeString('vi-VN'),
-        srcIp: data.src_ip || data.source_ip || 'N/A',
-        destIp: data.dest_ip || data.destination_ip || 'N/A',
-        protocol: data.protocol || 'TCP',
+        id: data.id || data.flow_id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        timestamp: tsText,
+        srcIp,
+        destIp,
+        protocol,
         label: prediction,
-        confidence: data.confidence ? (parseFloat(data.confidence) * 100).toFixed(1) : '0'
+        confidence: confidencePercent
     };
-    
+
     state.logs.unshift(log);
     if (state.logs.length > CONFIG.maxLogs) {
         state.logs.pop();
     }
-    
-    updateLogsTable();
+
+    prependLogRow(log, animate);
+
+    const tbody = elements.alertsTable;
+    if (tbody) {
+        while (tbody.children.length > CONFIG.maxVisibleLogs) {
+            tbody.removeChild(tbody.lastElementChild);
+        }
+    }
 }
 
 // ============================================================
@@ -347,6 +425,8 @@ function addLog(data, prediction) {
 // ============================================================
 function updateConnectionStatus(connected) {
     const el = elements.connectionStatus;
+    if (!el) return;
+
     if (connected) {
         el.className = 'badge bg-success px-3 py-2';
         el.innerHTML = '<i class="bi bi-circle-fill me-1"></i><span>Đã kết nối</span>';
@@ -419,8 +499,15 @@ function animateValue(element, value) {
     const current = parseInt(element.textContent) || 0;
     if (current !== value) {
         element.textContent = value.toLocaleString();
-        element.classList.add('flash');
-        setTimeout(() => element.classList.remove('flash'), 200);
+
+        const now = Date.now();
+        const lastFlash = Number(element.dataset.lastFlashTs || 0);
+        if (now - lastFlash > 300) {
+            element.dataset.lastFlashTs = String(now);
+            element.classList.remove('flash-soft');
+            void element.offsetWidth;
+            element.classList.add('flash-soft');
+        }
     }
 }
 
@@ -430,49 +517,102 @@ function updateLogsTable() {
     if (!tbody) return;
     
     if (state.logs.length === 0) {
-        tbody.innerHTML = `
-            <tr class="text-center text-secondary">
-                <td colspan="6">
-                    <i class="bi bi-inbox fs-4 d-block mb-2"></i>
-                    Đang chờ dữ liệu...
-                </td>
-            </tr>
-        `;
+        showEmptyLogsPlaceholder(tbody);
         return;
     }
-    
-    tbody.innerHTML = state.logs.slice(0, 20).map(log => {
-        const rowClass = log.label === 'malicious' ? 'row-malicious' : 
-                         log.label === 'outlier' ? 'row-outlier' : '';
-        const labelClass = log.label === 'malicious' ? 'label-malicious' : 
-                           log.label === 'outlier' ? 'label-outlier' : 'label-benign';
-        const labelText = log.label === 'malicious' ? 'Malicious' : 
-                          log.label === 'outlier' ? 'Outlier' : 'Benign';
-        const confColor = parseFloat(log.confidence) > 70 ? 
-                          (log.label === 'malicious' ? '#f85149' : '#3fb950') : '#d29922';
-        
-        return `
-            <tr class="alert-row ${rowClass}">
-                <td><small class="font-monospace text-secondary">${log.timestamp}</small></td>
-                <td><span class="font-monospace small">${log.srcIp}</span></td>
-                <td><span class="font-monospace small">${log.destIp}</span></td>
-                <td><span class="badge badge-protocol">${log.protocol}</span></td>
-                <td><span class="badge ${labelClass}">${labelText}</span></td>
-                <td>
-                    <div class="d-flex align-items-center gap-2">
-                        <div class="confidence-bar flex-grow-1">
-                            <div class="confidence-bar-fill" style="width: ${log.confidence}%; background: ${confColor}"></div>
-                        </div>
-                        <small class="font-monospace" style="color: ${confColor}">${log.confidence}%</small>
-                    </div>
-                </td>
-            </tr>
-        `;
-    }).join('');
+
+    tbody.textContent = '';
+    const fragment = document.createDocumentFragment();
+    state.logs.slice(0, CONFIG.maxVisibleLogs).forEach((log) => {
+        fragment.appendChild(createLogRowElement(log, false));
+    });
+    tbody.appendChild(fragment);
     
     if (elements.newAlertsBadge) {
         elements.newAlertsBadge.textContent = `${state.stats.alerts} mới`;
     }
+}
+
+function showEmptyLogsPlaceholder(tbody) {
+    tbody.innerHTML = `
+        <tr class="text-center text-secondary logs-placeholder-row">
+            <td colspan="6">
+                <i class="bi bi-inbox fs-4 d-block mb-2"></i>
+                Đang chờ dữ liệu...
+            </td>
+        </tr>
+    `;
+}
+
+function createLogRowElement(log, animate = false) {
+    const rowClass = log.label === 'malicious' ? 'row-malicious' :
+                     log.label === 'outlier' ? 'row-outlier' : '';
+    const labelClass = log.label === 'malicious' ? 'label-malicious' :
+                       log.label === 'outlier' ? 'label-outlier' : 'label-benign';
+    const labelText = log.label === 'malicious' ? 'Malicious' :
+                      log.label === 'outlier' ? 'Outlier' : 'Benign';
+    const confColor = parseFloat(log.confidence) > 70 ?
+                      (log.label === 'malicious' ? '#f85149' : '#3fb950') : '#d29922';
+
+    const tr = document.createElement('tr');
+    tr.className = `alert-row ${rowClass} ${animate ? 'alert-row-enter' : ''}`.trim();
+    tr.innerHTML = `
+        <td><small class="font-monospace text-secondary">${log.timestamp}</small></td>
+        <td><span class="font-monospace small">${log.srcIp}</span></td>
+        <td><span class="font-monospace small">${log.destIp}</span></td>
+        <td><span class="badge badge-protocol">${log.protocol}</span></td>
+        <td><span class="badge ${labelClass}">${labelText}</span></td>
+        <td>
+            <div class="d-flex align-items-center gap-2">
+                <div class="confidence-bar flex-grow-1">
+                    <div class="confidence-bar-fill" style="width: ${log.confidence}%; background: ${confColor}"></div>
+                </div>
+                <small class="font-monospace" style="color: ${confColor}">${log.confidence}%</small>
+            </div>
+        </td>
+    `;
+    return tr;
+}
+
+function prependLogRow(log, animate = true) {
+    const tbody = elements.alertsTable;
+    if (!tbody) return;
+
+    const placeholder = tbody.querySelector('.logs-placeholder-row');
+    if (placeholder) {
+        placeholder.remove();
+    }
+
+    const row = createLogRowElement(log, animate);
+    tbody.insertBefore(row, tbody.firstChild);
+}
+
+function renderPredictionHistory(predictions) {
+    if (!Array.isArray(predictions)) return;
+
+    if (predictions.length === 0) {
+        if (state.logs.length === 0) {
+            updateLogsTable();
+        }
+        return;
+    }
+
+    const mapped = predictions.slice(0, CONFIG.maxLogs).map((item) => {
+        const confidenceScore = extractConfidenceScore(item);
+        const features = item.features && typeof item.features === 'object' ? item.features : {};
+        return {
+            id: item.id || item.flow_id || item._received_at || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+            timestamp: new Date(item.event_time || item.timestamp || item._received_at || Date.now()).toLocaleTimeString('vi-VN'),
+            srcIp: item.src_ip ?? item.source_ip ?? features.src_ip ?? 'N/A',
+            destIp: item.dest_ip ?? item.destination_ip ?? features.dest_ip ?? 'N/A',
+            protocol: item.protocol ?? features.proto ?? 'TCP',
+            label: normalizePredictionLabel(item),
+            confidence: confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0'
+        };
+    });
+
+    state.logs = mapped;
+    updateLogsTable();
 }
 
 // ============================================================

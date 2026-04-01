@@ -1,0 +1,17 @@
+FEATURE_COLUMNS = [
+    "avg_ipt",
+    "bytes_in",
+    "bytes_out",
+    "dest_ip",
+    "dest_port",
+    "entropy",
+    "num_pkts_in",
+    "num_pkts_out",
+    "proto",
+    "src_ip",
+    "src_port",
+    "time_end",
+    "time_start",
+    "total_entropy",
+    "duration",
+]
