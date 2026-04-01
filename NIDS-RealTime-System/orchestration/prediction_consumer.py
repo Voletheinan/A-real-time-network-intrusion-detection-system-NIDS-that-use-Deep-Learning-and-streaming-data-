@@ -13,9 +13,11 @@ Without this piece, predictions are lost!
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
+from datetime import datetime
 from queue import Empty, Full, Queue
 import threading
 import time
@@ -45,6 +47,35 @@ logger = logging.getLogger("orchestration.prediction_consumer")
 
 class PredictionConsumer:
     """Consumes predictions from Kafka and applies DecisionEngine."""
+
+    SERVICE_PORT_MAP = {
+        20: "FTP-Data",
+        21: "FTP",
+        22: "SSH",
+        23: "Telnet",
+        25: "SMTP",
+        53: "DNS",
+        80: "HTTP",
+        110: "POP3",
+        123: "NTP",
+        143: "IMAP",
+        161: "SNMP",
+        389: "LDAP",
+        443: "HTTPS",
+        445: "SMB",
+        465: "SMTPS",
+        587: "Submission",
+        993: "IMAPS",
+        995: "POP3S",
+        1433: "MSSQL",
+        1521: "Oracle",
+        3306: "MySQL",
+        3389: "RDP",
+        5432: "PostgreSQL",
+        6379: "Redis",
+        8080: "HTTP-Alt",
+        8443: "HTTPS-Alt",
+    }
 
     def __init__(self, config_path: str | None = None):
         """Initialize consumer and downstream storage components.
@@ -110,6 +141,7 @@ class PredictionConsumer:
         # Decision Engine config
         model_cfg = cfg.section("model")
         decision_cfg = cfg.section("decision_engine")
+        labeling_cfg = cfg.section("labeling")
         self.engine = DecisionEngine(
             attack_threshold=float(decision_cfg.get("attack_threshold", model_cfg.get("attack_threshold", 0.75))),
             high_severity_threshold=float(decision_cfg.get("high_severity_threshold", model_cfg.get("high_severity_threshold", 0.9))),
@@ -121,6 +153,15 @@ class PredictionConsumer:
             store_normal_predictions=bool(model_cfg.get("store_normal_predictions", False)),
             alert_callback=self._alert_callback,
         )
+        self.suspicious_ports = {
+            int(port)
+            for port in labeling_cfg.get("suspicious_ports", [22, 23, 445, 3389])
+        }
+        self.attack_bytes_in_threshold = float(labeling_cfg.get("attack_bytes_in_threshold", 100000))
+        self.attack_packets_in_threshold = float(labeling_cfg.get("attack_packets_in_threshold", 1000))
+        self.attack_entropy_low_threshold = float(labeling_cfg.get("attack_entropy_low_threshold", 2.0))
+        self.critical_attack_threshold = float(os.getenv("NIDS_CRITICAL_ATTACK_THRESHOLD", "0.95"))
+        self.dashboard_alias_salt = os.getenv("NIDS_DASHBOARD_ALIAS_SALT", "nids-operator-view")
 
         logger.info(
             "Storage sinks | mongo=%s | elasticsearch=%s | data_lake=%s | feature_store=%s",
@@ -198,6 +239,212 @@ class PredictionConsumer:
 
         return FeatureSchema.convert_to_schema(raw_features, self.engine.feature_schema)
 
+    @staticmethod
+    def _safe_float(value: Any, default: float = 0.0) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _safe_int(value: Any, default: int | None = None) -> int | None:
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _normalize_prediction_label(label: Any) -> str:
+        normalized = str(label or "").strip().lower()
+        if normalized == "attack":
+            return "malicious"
+        if normalized == "normal":
+            return "benign"
+        return normalized or "unknown"
+
+    @staticmethod
+    def _format_time_label(event_time: Any) -> str:
+        if not event_time:
+            return "--:--:--"
+
+        try:
+            parsed = datetime.fromisoformat(str(event_time).replace("Z", "+00:00"))
+            return parsed.strftime("%H:%M:%S")
+        except ValueError:
+            return str(event_time)
+
+    def _build_alias(self, raw_value: Any, prefix: str) -> str:
+        if raw_value is None or str(raw_value).strip() == "":
+            return f"{prefix}-UNK"
+
+        raw_text = str(raw_value).strip()
+        digest = hashlib.sha1(
+            f"{self.dashboard_alias_salt}:{prefix}:{raw_text}".encode("utf-8")
+        ).hexdigest()
+        alias_number = int(digest[:8], 16) % 1000
+        return f"{prefix}-{alias_number:03d}"
+
+    def _map_protocol_name(self, protocol_value: Any) -> str:
+        if isinstance(protocol_value, str) and protocol_value.strip():
+            protocol_text = protocol_value.strip().upper()
+            if protocol_text in {"TCP", "UDP", "ICMP"}:
+                return protocol_text
+
+        protocol_number = self._safe_int(protocol_value)
+        protocol_map = {
+            1: "ICMP",
+            6: "TCP",
+            17: "UDP",
+        }
+        return protocol_map.get(protocol_number, "Unknown")
+
+    def _map_service_name(self, dest_port: Any, protocol_value: Any) -> str:
+        port = self._safe_int(dest_port)
+        if port is None:
+            return "Unknown Service"
+
+        mapped = self.SERVICE_PORT_MAP.get(port)
+        if mapped:
+            return mapped
+
+        protocol_name = self._map_protocol_name(protocol_value)
+        if protocol_name != "Unknown":
+            return f"{protocol_name}/{port}"
+        return f"Port {port}"
+
+    def _build_level(self, attack_score: float) -> str:
+        if attack_score >= self.critical_attack_threshold:
+            return "Critical"
+        if attack_score >= self.engine.high_severity_threshold:
+            return "High"
+        if attack_score >= self.engine.attack_threshold:
+            return "Medium"
+        return "Low"
+
+    def _build_class_name(self, predicted_label: Any) -> str:
+        normalized = self._normalize_prediction_label(predicted_label)
+        if normalized == "outlier":
+            return "Outlier"
+        if normalized == "benign":
+            return "Normal"
+        return "Attack"
+
+    def _infer_reason_codes(self, features: Dict[str, float], attack_score: float) -> list[str]:
+        if not isinstance(features, dict):
+            return ["insufficient_context"]
+
+        reasons: list[str] = []
+        dest_port = self._safe_int(features.get("dest_port"))
+        bytes_in = self._safe_float(features.get("bytes_in"))
+        num_pkts_in = self._safe_float(features.get("num_pkts_in"))
+        num_pkts_out = self._safe_float(features.get("num_pkts_out"))
+        entropy = self._safe_float(features.get("entropy"))
+        duration = self._safe_float(features.get("duration"))
+        total_packets = num_pkts_in + num_pkts_out
+
+        if dest_port in self.suspicious_ports:
+            reasons.append("suspicious_port")
+        if total_packets >= self.attack_packets_in_threshold:
+            reasons.append("high_packet_rate")
+        if bytes_in >= self.attack_bytes_in_threshold:
+            reasons.append("large_inbound_transfer")
+        if entropy > 0 and entropy <= self.attack_entropy_low_threshold:
+            reasons.append("low_entropy_payload")
+        if duration > 0 and duration <= 0.1 and total_packets >= 100:
+            reasons.append("short_burst_duration")
+        if attack_score >= self.engine.high_severity_threshold:
+            reasons.append("elevated_attack_score")
+        elif attack_score >= self.engine.attack_threshold:
+            reasons.append("moderate_attack_score")
+
+        if not reasons:
+            if attack_score >= self.engine.attack_threshold:
+                reasons.append("model_flagged_traffic")
+            else:
+                reasons.append("within_normal_profile")
+
+        return reasons[:3]
+
+    def _infer_behavior(
+        self,
+        classification: str,
+        service_name: str,
+        reason_codes: list[str],
+    ) -> str:
+        reason_set = set(reason_codes)
+        named_service = service_name if service_name != "Unknown Service" else "destination service"
+
+        if {"high_packet_rate", "suspicious_port"}.issubset(reason_set):
+            return f"Burst toward {named_service}"
+        if "short_burst_duration" in reason_set or "high_packet_rate" in reason_set:
+            return "Packet burst"
+        if {"large_inbound_transfer", "low_entropy_payload"}.issubset(reason_set):
+            return "Low-entropy bulk transfer"
+        if "large_inbound_transfer" in reason_set:
+            return "Large inbound transfer"
+        if "suspicious_port" in reason_set:
+            return f"Sensitive {named_service} access"
+        if classification == "Outlier":
+            return "Abnormal traffic pattern"
+        if classification == "Attack":
+            return "Suspicious traffic"
+        return "Baseline traffic"
+
+    def _recommend_action(
+        self,
+        level: str,
+        classification: str,
+        service_name: str,
+        reason_codes: list[str],
+    ) -> str:
+        named_service = service_name if service_name != "Unknown Service" else "destination service"
+
+        if level == "Critical":
+            return f"Inspect {named_service} immediately; isolate host and block source if repeated"
+        if level == "High":
+            return f"Check {named_service} logs and consider temporary rate-limit or block"
+        if level == "Medium":
+            if classification == "Outlier":
+                return f"Review {named_service} and monitor the source for recurrence"
+            return f"Inspect {named_service} access and monitor the source closely"
+        if classification == "Normal" and "within_normal_profile" in reason_codes:
+            return "Continue monitoring"
+        return "Monitor this flow and collect more context"
+
+    def _build_operator_view(
+        self,
+        decision: Dict[str, Any],
+        prediction_result: Dict[str, Any],
+        features: Dict[str, float],
+        src_ip_raw: Any,
+        dest_ip_raw: Any,
+        protocol_raw: Any,
+    ) -> Dict[str, Any]:
+        predicted_label = prediction_result.get("predicted_label", decision.get("predicted_label"))
+        attack_score = self._safe_float(
+            prediction_result.get("attack_score", decision.get("attack_score", 0.0))
+        )
+        classification = self._build_class_name(predicted_label)
+        level = self._build_level(attack_score)
+        dest_port = features.get("dest_port") if isinstance(features, dict) else None
+        service_name = self._map_service_name(dest_port, protocol_raw)
+        reason_codes = self._infer_reason_codes(features, attack_score)
+
+        return {
+            "time": self._format_time_label(decision.get("event_time")),
+            "level": level,
+            "class": classification,
+            "source": self._build_alias(src_ip_raw, "SRC"),
+            "destination": self._build_alias(dest_ip_raw, "DST"),
+            "service": service_name,
+            "behavior": self._infer_behavior(classification, service_name, reason_codes),
+            "reason": " + ".join(reason_codes),
+            "reason_codes": reason_codes,
+            "score": f"{attack_score * 100:.0f}%",
+            "action": self._recommend_action(level, classification, service_name, reason_codes),
+            "protocol": self._map_protocol_name(protocol_raw),
+        }
+
     def _push_to_dashboard(
         self,
         decision: Dict[str, Any],
@@ -216,6 +463,16 @@ class PredictionConsumer:
             dest_ip_raw = features.get("dest_ip")
 
         protocol_raw = features.get("proto") if isinstance(features, dict) else None
+        source_port_raw = features.get("src_port") if isinstance(features, dict) else None
+        dest_port_raw = features.get("dest_port") if isinstance(features, dict) else None
+        operator_view = self._build_operator_view(
+            decision=decision,
+            prediction_result=prediction_result,
+            features=features,
+            src_ip_raw=src_ip_raw,
+            dest_ip_raw=dest_ip_raw,
+            protocol_raw=protocol_raw,
+        )
 
         dashboard_payload = {
             "flow_id": decision.get("flow_id"),
@@ -230,10 +487,13 @@ class PredictionConsumer:
             "idempotency_key": decision.get("idempotency_key"),
             "src_ip": str(src_ip_raw) if src_ip_raw is not None else None,
             "source_ip": str(src_ip_raw) if src_ip_raw is not None else None,
+            "src_port": source_port_raw,
             "dest_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
             "destination_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
+            "dest_port": dest_port_raw,
             "protocol": str(protocol_raw) if protocol_raw is not None else None,
             "features": features,
+            "operator_view": operator_view,
         }
 
         self._enqueue_dashboard_request(

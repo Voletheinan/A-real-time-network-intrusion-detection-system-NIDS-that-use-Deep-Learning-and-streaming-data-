@@ -151,30 +151,159 @@ body {
     --bs-table-border-color: var(--border-color);
 }
 
-.table-dark thead tr {
-    border-bottom: 2px solid var(--border-color);
+.logs-feed {
+    display: grid;
+    gap: 14px;
 }
 
-.table-dark tbody tr {
-    border-color: var(--border-color);
-    transition: background 0.15s;
+.logs-empty {
+    min-height: 190px;
+    border: 1px dashed rgba(139, 148, 158, 0.24);
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+    color: var(--text-secondary);
+    background:
+        radial-gradient(circle at top left, rgba(88, 166, 255, 0.08), transparent 38%),
+        linear-gradient(180deg, rgba(22, 27, 34, 0.95), rgba(13, 17, 23, 0.98));
 }
 
-.table-dark tbody tr:hover {
-    background: rgba(88, 166, 255, 0.05) !important;
+.log-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+    gap: 16px;
+    padding: 18px;
+    border: 1px solid var(--border-color);
+    border-left-width: 4px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
-/* Malicious row highlight (Figma: red background) */
-.table-dark .row-malicious {
-    background: rgba(248, 81, 73, 0.1) !important;
+.log-card--attack {
+    border-left-color: var(--accent-red);
+    background: linear-gradient(180deg, rgba(74, 20, 26, 0.22), rgba(22, 27, 34, 0.98));
 }
 
-.table-dark .row-malicious:hover {
-    background: rgba(248, 81, 73, 0.15) !important;
+.log-card--outlier {
+    border-left-color: var(--accent-orange);
+    background: linear-gradient(180deg, rgba(83, 58, 13, 0.18), rgba(22, 27, 34, 0.98));
 }
 
-.table-dark .row-outlier {
-    background: rgba(210, 153, 34, 0.08) !important;
+.log-card--normal {
+    border-left-color: var(--accent-green);
+}
+
+.log-card-main,
+.log-action-panel {
+    min-width: 0;
+}
+
+.log-card-main {
+    display: grid;
+    gap: 14px;
+}
+
+.log-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.log-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.log-time-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.32rem 0.68rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-family: Consolas, monospace;
+}
+
+.log-score-panel {
+    display: grid;
+    gap: 6px;
+    min-width: 150px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(88, 166, 255, 0.06);
+    border: 1px solid rgba(88, 166, 255, 0.16);
+}
+
+.log-score-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.score-meter {
+    flex: 1;
+    height: 8px;
+}
+
+.log-route {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.route-arrow {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.log-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.log-detail-block {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+.log-section-label {
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.log-behavior-text {
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+.log-action-panel {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(88, 166, 255, 0.14);
+    background:
+        linear-gradient(180deg, rgba(88, 166, 255, 0.07), rgba(13, 17, 23, 0.28));
 }
 
 /* Label badges */
@@ -192,6 +321,275 @@ body {
 .label-outlier {
     background: var(--accent-orange) !important;
     color: #fff;
+}
+
+.class-attack {
+    background: var(--accent-red) !important;
+    color: #fff;
+}
+
+.class-normal {
+    background: var(--accent-green) !important;
+    color: #fff;
+}
+
+.class-outlier {
+    background: var(--accent-orange) !important;
+    color: #fff;
+}
+
+.level-critical {
+    background: #7f1d1d !important;
+    color: #fff;
+}
+
+.level-high {
+    background: #b91c1c !important;
+    color: #fff;
+}
+
+.level-medium {
+    background: #b45309 !important;
+    color: #fff;
+}
+
+.level-low {
+    background: #1d4ed8 !important;
+    color: #fff;
+}
+
+.alias-chip,
+.service-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: rgba(88, 166, 255, 0.08);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.service-chip {
+    background: rgba(63, 185, 80, 0.08);
+}
+
+.log-primary-text {
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    line-height: 1.35;
+}
+
+.log-secondary-text {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    line-height: 1.35;
+}
+
+.action-text {
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    white-space: normal;
+}
+
+.truncate-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.reason-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.reason-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(88, 166, 255, 0.08);
+    border: 1px solid rgba(88, 166, 255, 0.18);
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+.score-stack {
+    min-width: 90px;
+}
+
+.score-value {
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+/* === Suspected Attacks Review === */
+.suspect-list {
+    display: grid;
+    gap: 16px;
+}
+
+.suspect-empty-state {
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    color: var(--text-secondary);
+    border: 1px dashed rgba(139, 148, 158, 0.22);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+}
+
+.suspect-card {
+    display: grid;
+    gap: 16px;
+    padding: 18px;
+    border-radius: 16px;
+    border: 1px solid var(--border-color);
+    border-left: 4px solid rgba(88, 166, 255, 0.6);
+    background: linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+}
+
+.suspect-card--pending_review {
+    border-left-color: #d29922;
+}
+
+.suspect-card--confirmed {
+    border-left-color: #f85149;
+    background: linear-gradient(180deg, rgba(74, 20, 26, 0.22), rgba(22, 27, 34, 0.98));
+}
+
+.suspect-card--false_positive {
+    border-left-color: #58a6ff;
+    background: linear-gradient(180deg, rgba(22, 47, 83, 0.18), rgba(22, 27, 34, 0.98));
+}
+
+.suspect-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.suspect-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.suspect-risk {
+    width: min(320px, 100%);
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(248, 81, 73, 0.16);
+    background: rgba(248, 81, 73, 0.04);
+}
+
+.suspect-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+    gap: 18px;
+}
+
+.suspect-main,
+.suspect-side {
+    min-width: 0;
+}
+
+.suspect-title {
+    color: var(--text-primary);
+    font-size: 1.08rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+
+.suspect-route {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.suspect-label,
+.feature-pill-label {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.suspect-side {
+    display: grid;
+    gap: 14px;
+    align-content: start;
+}
+
+.suspect-side-block {
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(88, 166, 255, 0.12);
+    background: linear-gradient(180deg, rgba(88, 166, 255, 0.06), rgba(13, 17, 23, 0.28));
+}
+
+.suspect-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.suspect-action-button.active {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.feature-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.feature-pill {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(139, 148, 158, 0.16);
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--text-primary);
+    font-size: 0.86rem;
+}
+
+.review-status-pending {
+    background: rgba(210, 153, 34, 0.18) !important;
+    color: #facc15;
+    border: 1px solid rgba(250, 204, 21, 0.18);
+}
+
+.review-status-confirmed {
+    background: rgba(248, 81, 73, 0.16) !important;
+    color: #fff;
+    border: 1px solid rgba(248, 81, 73, 0.18);
+}
+
+.review-status-false-positive {
+    background: rgba(88, 166, 255, 0.14) !important;
+    color: #bfdbfe;
+    border: 1px solid rgba(88, 166, 255, 0.18);
 }
 
 /* Protocol badge */
@@ -450,5 +848,34 @@ body {
     
     .stat-icon {
         display: none;
+    }
+}
+
+@media (max-width: 1100px) {
+    .log-card {
+        grid-template-columns: 1fr;
+    }
+
+    .log-action-panel {
+        padding-top: 12px;
+    }
+
+    .suspect-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 700px) {
+    .log-detail-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .log-card {
+        padding: 16px;
+    }
+
+    .suspect-grid,
+    .feature-pills {
+        grid-template-columns: 1fr;
     }
 }

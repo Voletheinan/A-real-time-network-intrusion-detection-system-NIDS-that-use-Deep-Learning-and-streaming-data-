@@ -78,6 +78,9 @@ services:
     environment:
       PORT: 3000
       NODE_ENV: production
+      NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
+      NIDS_ATTACKS_COLLECTION: detected_attacks
+      NIDS_PREDICTIONS_COLLECTION: predictions
     ports:
       - "3000:3000"
     volumes:
