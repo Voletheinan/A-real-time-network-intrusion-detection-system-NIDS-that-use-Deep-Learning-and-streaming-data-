@@ -11,6 +11,9 @@ import joblib
 import numpy as np
 import tensorflow as tf
 import uvicorn
+from core.auth import authenticate_user, create_access_token, Token, validate_password
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, field_validator
 
@@ -53,6 +56,15 @@ class PredictRequest(BaseModel):
             if np.isinf(float(value)):
                 raise ValueError(f"Feature '{key}' contains Inf value")
         
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        if not validate_password(v):
+            raise ValueError("Password must be at least 8 characters with uppercase, lowercase, and special character")
         return v
 
 
@@ -355,6 +367,29 @@ def create_app(config_path: str | None = None) -> FastAPI:
         description="Real-time network intrusion detection inference service",
     )
     server = ModelServer(config_path=config_path)
+    security = HTTPBearer()
+
+    def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+        try:
+            payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+            email: str = payload.get("sub")
+            if email is None:
+                raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+        except JWTError:
+            raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+        return email
+
+    @app.post("/login", tags=["auth"], response_model=Token)
+    def login(payload: LoginRequest):
+        user = authenticate_user(payload.email, payload.password)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        access_token = create_access_token(data={"sub": user})
+        return {"access_token": access_token, "token_type": "bearer"}
 
     @app.get("/health", tags=["system"])
     def health() -> Dict[str, str]:
@@ -366,7 +401,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return {"status": "ok"}
 
     @app.post("/predict", tags=["inference"], response_model=PredictResponse)
-    def predict(payload: PredictRequest) -> PredictResponse:
+    def predict(payload: PredictRequest, current_user: str = Depends(get_current_user)) -> PredictResponse:
         """Perform inference on network flow features.
         
         Supports two input modes:
@@ -393,7 +428,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=f"Inference failed: {str(exc)}") from exc
 
     @app.post("/reload-model", tags=["system"])
-    def reload_model() -> Dict[str, str]:
+    def reload_model(current_user: str = Depends(get_current_user)) -> Dict[str, str]:
         """Hot-reload model and scaler from disk.
         
         Allows updating the active model without restarting the service.

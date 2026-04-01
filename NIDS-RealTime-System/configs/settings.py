@@ -93,6 +93,12 @@ def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
     if os.getenv("NIDS_MIN_ATTACK_SAMPLES"):
         training["min_attack_samples"] = int(os.getenv("NIDS_MIN_ATTACK_SAMPLES", "200"))
 
+    auth = config.setdefault("auth", {})
+    if os.getenv("NIDS_ADMIN_EMAIL"):
+        auth["admin_email"] = os.getenv("NIDS_ADMIN_EMAIL")
+    if os.getenv("NIDS_ADMIN_PASSWORD_HASH"):
+        auth["admin_password_hash"] = os.getenv("NIDS_ADMIN_PASSWORD_HASH")
+
     return config
 
 
