@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attack Console</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel-alt: #1f2937;
+      --border: #334155;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.16);
+      --danger: #ef4444;
+      --success: #22c55e;
+      font-family: "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at top right, rgba(249, 115, 22, 0.18), transparent 24rem),
+        linear-gradient(160deg, #020617 0%, #0f172a 55%, #111827 100%);
+      color: var(--text);
+    }
+
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 32px 20px 40px;
+    }
+
+    .hero {
+      display: grid;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .eyebrow {
+      color: var(--accent);
+      font-size: 0.82rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 3vw, 3.2rem);
+      line-height: 1.05;
+    }
+
+    p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 70ch;
+    }
+
+    .layout {
+      display: grid;
+      gap: 20px;
+      grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    }
+
+    .card {
+      background: rgba(17, 24, 39, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 20px;
+      padding: 20px;
+      backdrop-filter: blur(14px);
+      box-shadow: 0 18px 40px rgba(2, 6, 23, 0.28);
+    }
+
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 1.1rem;
+    }
+
+    form {
+      display: grid;
+      gap: 14px;
+    }
+
+    label {
+      display: grid;
+      gap: 8px;
+      font-size: 0.92rem;
+      color: var(--text);
+    }
+
+    input,
+    select,
+    button {
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-alt);
+      color: var(--text);
+      padding: 12px 14px;
+      font: inherit;
+    }
+
+    input:focus,
+    select:focus {
+      outline: 2px solid rgba(249, 115, 22, 0.35);
+      border-color: var(--accent);
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: linear-gradient(135deg, #f97316, #ea580c);
+      font-weight: 700;
+    }
+
+    button.secondary {
+      background: rgba(51, 65, 85, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    button.stop {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      padding: 8px 10px;
+    }
+
+    .inline-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .stat {
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(249, 115, 22, 0.25);
+    }
+
+    .stat strong {
+      display: block;
+      font-size: 1.4rem;
+      margin-bottom: 4px;
+    }
+
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .toolbar small,
+    #status {
+      color: var(--muted);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+    }
+
+    th,
+    td {
+      padding: 12px 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+      text-align: left;
+      vertical-align: top;
+      font-size: 0.92rem;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .badge-running,
+    .badge-queued {
+      background: rgba(249, 115, 22, 0.14);
+      color: #fdba74;
+    }
+
+    .badge-completed {
+      background: rgba(34, 197, 94, 0.14);
+      color: #86efac;
+    }
+
+    .badge-failed,
+    .badge-stopped {
+      background: rgba(239, 68, 68, 0.14);
+      color: #fecaca;
+    }
+
+    .mono {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.84rem;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .toolbar {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+
+      table,
+      thead,
+      tbody,
+      th,
+      td,
+      tr {
+        display: block;
+      }
+
+      thead {
+        display: none;
+      }
+
+      tr {
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        border-radius: 16px;
+        margin-bottom: 12px;
+        padding: 8px;
+      }
+
+      td {
+        border: none;
+        padding: 8px 6px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="hero">
+      <span class="eyebrow">Phase 2</span>
+      <h1>Lab Attack Console</h1>
+      <p>
+        Trigger controlled HTTP flood traffic against the protected lab target through the gateway.
+        This console only schedules jobs. The attacker service generates the actual requests.
+      </p>
+    </section>
+
+    <section class="layout">
+      <article class="card">
+        <h2>Create Attack Job</h2>
+        <form id="job-form">
+          <label>
+            Target Asset
+            <select id="target-asset" name="target_asset_id"></select>
+          </label>
+          <label>
+            Attack Type
+            <select id="attack-type" name="attack_type">
+              <option value="http_flood">HTTP flood</option>
+            </select>
+          </label>
+          <label>
+            Rate (requests/sec)
+            <input id="rate" name="rate" type="number" min="1" max="1000" step="1" value="60" required>
+          </label>
+          <label>
+            Duration (seconds)
+            <input id="duration" name="duration_seconds" type="number" min="1" max="3600" step="1" value="15" required>
+          </label>
+          <button type="submit">Start Attack</button>
+        </form>
+
+        <div class="inline-stats">
+          <div class="stat">
+            <strong id="total-jobs">0</strong>
+            <span>Total jobs</span>
+          </div>
+          <div class="stat">
+            <strong id="running-jobs">0</strong>
+            <span>Running</span>
+          </div>
+          <div class="stat">
+            <strong id="completed-jobs">0</strong>
+            <span>Completed</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="toolbar">
+          <div>
+            <h2>Attack History</h2>
+            <small>Polling attacker service every 2 seconds.</small>
+          </div>
+          <div class="toolbar-actions">
+            <button id="clear-history" class="secondary" type="button">Clear History</button>
+            <span id="status">Loading...</span>
+          </div>
+        </div>
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Job</th>
+                <th>Target</th>
+                <th>Config</th>
+                <th>Requests</th>
+                <th>Status</th>
+                <th>Timestamps</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="jobs-body">
+              <tr>
+                <td colspan="7">No jobs yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    const assetsUrl = '/api/assets';
+    const jobsUrl = '/api/jobs';
+    const form = document.getElementById('job-form');
+    const jobsBody = document.getElementById('jobs-body');
+    const statusEl = document.getElementById('status');
+    const targetAssetEl = document.getElementById('target-asset');
+    const totalJobsEl = document.getElementById('total-jobs');
+    const runningJobsEl = document.getElementById('running-jobs');
+    const completedJobsEl = document.getElementById('completed-jobs');
+    const clearHistoryButton = document.getElementById('clear-history');
+
+    const formatTime = (value) => {
+      if (!value) return '—';
+      return new Date(value).toLocaleString();
+    };
+
+    const escapeHtml = (value) => String(value)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+
+    const renderAssets = async () => {
+      const response = await fetch(assetsUrl);
+      if (!response.ok) {
+        throw new Error('Failed to load target assets');
+      }
+
+      const assets = await response.json();
+      targetAssetEl.innerHTML = assets
+        .map((asset) => `<option value="${escapeHtml(asset.asset_id)}">${escapeHtml(asset.name)}</option>`)
+        .join('');
+    };
+
+    const renderJobs = (jobs) => {
+      totalJobsEl.textContent = jobs.length;
+      runningJobsEl.textContent = jobs.filter((job) => ['queued', 'running'].includes(job.status)).length;
+      completedJobsEl.textContent = jobs.filter((job) => job.status === 'completed').length;
+
+      if (!jobs.length) {
+        jobsBody.innerHTML = '<tr><td colspan="7">No jobs yet.</td></tr>';
+        return;
+      }
+
+      jobsBody.innerHTML = jobs.map((job) => {
+        const canStop = ['queued', 'running'].includes(job.status);
+        return `
+          <tr>
+            <td>
+              <div class="mono">${escapeHtml(job.job_id)}</div>
+              <div>${escapeHtml(job.attack_type)}</div>
+            </td>
+            <td>
+              <strong>${escapeHtml(job.target_name)}</strong>
+              <div class="mono">${escapeHtml(job.target_url)}</div>
+            </td>
+            <td>
+              ${escapeHtml(String(job.rate))} req/s<br>
+              ${escapeHtml(String(job.duration_seconds))} s
+            </td>
+            <td>
+              sent: ${escapeHtml(String(job.total_requests))}<br>
+              ok: ${escapeHtml(String(job.success_count))}<br>
+              err: ${escapeHtml(String(job.error_count))}
+            </td>
+            <td>
+              <span class="badge badge-${escapeHtml(job.status)}">${escapeHtml(job.status)}</span>
+              ${job.last_error ? `<div>${escapeHtml(job.last_error)}</div>` : ''}
+            </td>
+            <td>
+              created: ${escapeHtml(formatTime(job.created_at))}<br>
+              started: ${escapeHtml(formatTime(job.started_at))}<br>
+              ended: ${escapeHtml(formatTime(job.completed_at))}
+            </td>
+            <td>
+              ${canStop ? `<button class="stop" data-job-id="${escapeHtml(job.job_id)}">Stop</button>` : '<span class="mono">—</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      document.querySelectorAll('button.stop').forEach((button) => {
+        button.addEventListener('click', async () => {
+          button.disabled = true;
+          statusEl.textContent = `Stopping ${button.dataset.jobId}...`;
+          try {
+            const response = await fetch(`${jobsUrl}/${button.dataset.jobId}/stop`, { method: 'POST' });
+            if (!response.ok) {
+              throw new Error('Stop request failed');
+            }
+            await loadJobs();
+          } catch (error) {
+            statusEl.textContent = error.message;
+            button.disabled = false;
+          }
+        });
+      });
+    };
+
+    const loadJobs = async () => {
+      const response = await fetch(jobsUrl);
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail || 'Failed to load jobs');
+      }
+
+      const jobs = await response.json();
+      renderJobs(jobs);
+      statusEl.textContent = `Last refresh: ${new Date().toLocaleTimeString()}`;
+    };
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      statusEl.textContent = 'Submitting attack job...';
+
+      const payload = {
+        target_asset_id: form.target_asset_id.value,
+        attack_type: form.attack_type.value,
+        rate: Number(form.rate.value),
+        duration_seconds: Number(form.duration_seconds.value),
+      };
+
+      try {
+        const response = await fetch(jobsUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+          const errorPayload = await response.json().catch(() => ({}));
+          throw new Error(errorPayload.detail || 'Unable to start attack job');
+        }
+
+        form.reset();
+        document.getElementById('rate').value = '60';
+        document.getElementById('duration').value = '15';
+        await loadJobs();
+      } catch (error) {
+        statusEl.textContent = error.message;
+      }
+    });
+
+    clearHistoryButton.addEventListener('click', async () => {
+      clearHistoryButton.disabled = true;
+      statusEl.textContent = 'Clearing completed history...';
+
+      try {
+        const response = await fetch(jobsUrl, { method: 'DELETE' });
+        if (!response.ok) {
+          const errorPayload = await response.json().catch(() => ({}));
+          throw new Error(errorPayload.detail || 'Unable to clear attack history');
+        }
+
+        const result = await response.json();
+        await loadJobs();
+        statusEl.textContent = `Removed ${result.removed} finished job(s). Active jobs kept: ${result.retained_active}.`;
+      } catch (error) {
+        statusEl.textContent = error.message;
+      } finally {
+        clearHistoryButton.disabled = false;
+      }
+    });
+
+    const bootstrap = async () => {
+      try {
+        await renderAssets();
+        await loadJobs();
+        setInterval(() => {
+          loadJobs().catch((error) => {
+            statusEl.textContent = error.message;
+          });
+        }, 2000);
+      } catch (error) {
+        statusEl.textContent = error.message;
+      }
+    };
+
+    bootstrap();
+  </script>
+</body>
+</html>

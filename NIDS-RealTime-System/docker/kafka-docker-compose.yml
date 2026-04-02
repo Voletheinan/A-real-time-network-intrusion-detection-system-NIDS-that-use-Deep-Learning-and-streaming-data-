@@ -127,7 +127,54 @@ services:
       protected-net:
         ipv4_address: 192.168.1.2
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 2 web console for creating controlled lab attacks
+  attack-console:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-attack-console
+    command: python -m uvicorn lab.attack_console.app:app --host 0.0.0.0 --port 3001
+    environment:
+      ATTACKER_BASE_URL: http://attacker:8010
+    depends_on:
+      attacker:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 2 worker that generates real HTTP traffic through the gateway
+  attacker:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-attacker
+    command: python -m uvicorn lab.attacker_service.app:app --host 0.0.0.0 --port 8010
+    depends_on:
+      gateway:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+      - external-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8010/health >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
