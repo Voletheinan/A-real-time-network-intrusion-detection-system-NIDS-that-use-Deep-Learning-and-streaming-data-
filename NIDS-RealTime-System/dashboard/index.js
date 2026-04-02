@@ -66,7 +66,8 @@ const dashboardState = {
         mongodb: false,
         consumer: false
     },
-    recentPredictions: []
+    recentPredictions: [],
+    recentIncidents: []
 };
 
 function normalizePredictionLabel(rawLabel) {
@@ -147,6 +148,41 @@ function storeRecentPrediction(prediction, normalizedLabel) {
     return { entry, isDuplicate: false };
 }
 
+function storeRecentIncident(incident) {
+    const incidentId = String(
+        incident.incident_id ||
+        incident.idempotency_key ||
+        [
+            incident.flow_id || '',
+            incident.asset_id || '',
+            incident.event_time || '',
+            incident.status || ''
+        ].join('|')
+    );
+
+    const entry = {
+        ...incident,
+        incident_id: incidentId,
+        _received_at: Date.now()
+    };
+
+    const existingIndex = dashboardState.recentIncidents.findIndex(
+        (item) => item.incident_id === incidentId
+    );
+    if (existingIndex !== -1) {
+        dashboardState.recentIncidents.splice(existingIndex, 1);
+        dashboardState.recentIncidents.unshift(entry);
+        return { entry, isDuplicate: true };
+    }
+
+    dashboardState.recentIncidents.unshift(entry);
+    if (dashboardState.recentIncidents.length > 100) {
+        dashboardState.recentIncidents.pop();
+    }
+
+    return { entry, isDuplicate: false };
+}
+
 io.on('connection', (socket) => {
     dashboardState.connected++;
     console.log(`📊 Dashboard client connected (${dashboardState.connected} total)`);
@@ -156,6 +192,9 @@ io.on('connection', (socket) => {
     socket.emit('stats-update', { stats: dashboardState.stats });
     socket.emit('prediction-history', {
         predictions: dashboardState.recentPredictions.slice(0, 50)
+    });
+    socket.emit('incident-history', {
+        incidents: dashboardState.recentIncidents.slice(0, 50)
     });
     
     socket.on('disconnect', () => {
@@ -198,6 +237,23 @@ app.post('/api/prediction', (req, res) => {
     io.emit('system-status', dashboardState.systemStatus);
     
     res.json({ success: true });
+});
+
+app.post('/api/incidents', (req, res) => {
+    const incident = req.body;
+    const { entry, isDuplicate } = storeRecentIncident(incident);
+
+    if (!isDuplicate) {
+        io.emit('incident', entry);
+    }
+
+    res.json({ success: true, duplicate: isDuplicate });
+});
+
+app.get('/api/incidents', (req, res) => {
+    res.json({
+        incidents: dashboardState.recentIncidents.slice(0, 50)
+    });
 });
 
 // Batch predictions endpoint
@@ -264,8 +320,10 @@ app.post('/api/stats/reset', (req, res) => {
         alerts: 0
     };
     dashboardState.recentPredictions = [];
+    dashboardState.recentIncidents = [];
     io.emit('stats-update', { stats: dashboardState.stats });
     io.emit('prediction-history', { predictions: [] });
+    io.emit('incident-history', { incidents: [] });
     res.json({ success: true });
 });
 

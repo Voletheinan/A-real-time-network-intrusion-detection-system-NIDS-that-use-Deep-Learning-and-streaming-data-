@@ -12,6 +12,8 @@ const CONFIG = {
     maxDataPoints: 60,
     maxLogs: 50,
     maxVisibleLogs: 20,
+    maxIncidents: 50,
+    maxVisibleIncidents: 10,
     updateInterval: 1000,
     chartColors: {
         benign: 'rgba(63, 185, 80, 1)',
@@ -44,6 +46,7 @@ const state = {
         totalConfidence: 0
     },
     logs: [],
+    incidents: [],
     messageRate: 0,
     lastMessageTime: Date.now(),
     latency: 0
@@ -65,6 +68,8 @@ const elements = {
     outlierPercent: document.getElementById('outlier-percent'),
     systemLatency: document.getElementById('system-latency'),
     alertsTable: document.getElementById('alerts-table'),
+    incidentsTable: document.getElementById('incidents-table'),
+    openIncidentsBadge: document.getElementById('open-incidents-badge'),
     newAlertsBadge: document.getElementById('new-alerts-badge'),
     kafkaStatus: document.getElementById('kafka-status'),
     modelStatus: document.getElementById('model-status'),
@@ -286,6 +291,14 @@ function initSocket() {
         renderPredictionHistory(data?.predictions || []);
     });
 
+    socket.on('incident', (data) => {
+        handleIncident(data);
+    });
+
+    socket.on('incident-history', (data) => {
+        renderIncidentHistory(data?.incidents || []);
+    });
+
     socket.on('system-status', (data) => {
         if (data.kafka !== undefined) updateSystemStatus('kafka', data.kafka);
         if (data.model !== undefined) updateSystemStatus('model', data.model);
@@ -420,6 +433,40 @@ function addLog(data, prediction, animate = true) {
     }
 }
 
+function handleIncident(data) {
+    addIncident(data, true);
+}
+
+function addIncident(data, animate = true) {
+    const ts = data.event_time || data.created_at || Date.now();
+    const incident = {
+        id: data.incident_id || data.flow_id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        timestamp: new Date(ts).toLocaleTimeString('vi-VN'),
+        assetName: data.asset_name || data.asset_id || 'Unknown asset',
+        sourceIp: data.source_ip || data.src_ip_origin || data.src_ip || 'N/A',
+        targetIp: data.target_ip || data.dest_ip_origin || data.dest_ip || 'N/A',
+        severity: String(data.severity || 'unknown').toLowerCase(),
+        score: Number(data.attack_score || 0),
+        status: String(data.status || 'open').toLowerCase(),
+        scope: data.asset_cidr || 'N/A'
+    };
+
+    state.incidents.unshift(incident);
+    if (state.incidents.length > CONFIG.maxIncidents) {
+        state.incidents.pop();
+    }
+
+    prependIncidentRow(incident, animate);
+
+    const tbody = elements.incidentsTable;
+    if (tbody) {
+        while (tbody.children.length > CONFIG.maxVisibleIncidents) {
+            tbody.removeChild(tbody.lastElementChild);
+        }
+    }
+    updateIncidentBadge();
+}
+
 // ============================================================
 // UI Updates
 // ============================================================
@@ -533,12 +580,48 @@ function updateLogsTable() {
     }
 }
 
+function updateIncidentBadge() {
+    if (!elements.openIncidentsBadge) return;
+    const openCount = state.incidents.filter((incident) => incident.status === 'open').length;
+    elements.openIncidentsBadge.textContent = `${openCount} open`;
+}
+
+function updateIncidentTable() {
+    const tbody = elements.incidentsTable;
+    if (!tbody) return;
+
+    if (state.incidents.length === 0) {
+        showEmptyIncidentsPlaceholder(tbody);
+        updateIncidentBadge();
+        return;
+    }
+
+    tbody.textContent = '';
+    const fragment = document.createDocumentFragment();
+    state.incidents.slice(0, CONFIG.maxVisibleIncidents).forEach((incident) => {
+        fragment.appendChild(createIncidentRowElement(incident, false));
+    });
+    tbody.appendChild(fragment);
+    updateIncidentBadge();
+}
+
 function showEmptyLogsPlaceholder(tbody) {
     tbody.innerHTML = `
         <tr class="text-center text-secondary logs-placeholder-row">
             <td colspan="6">
                 <i class="bi bi-inbox fs-4 d-block mb-2"></i>
                 Đang chờ dữ liệu...
+            </td>
+        </tr>
+    `;
+}
+
+function showEmptyIncidentsPlaceholder(tbody) {
+    tbody.innerHTML = `
+        <tr class="text-center text-secondary incidents-placeholder-row">
+            <td colspan="7">
+                <i class="bi bi-shield-exclamation fs-4 d-block mb-2"></i>
+                ChÆ°a cÃ³ incident nÃ o.
             </td>
         </tr>
     `;
@@ -587,6 +670,46 @@ function prependLogRow(log, animate = true) {
     tbody.insertBefore(row, tbody.firstChild);
 }
 
+function createIncidentRowElement(incident, animate = false) {
+    const severityClass = incident.severity === 'high'
+        ? 'bg-danger'
+        : incident.severity === 'medium'
+            ? 'bg-warning text-dark'
+            : 'bg-secondary';
+    const statusClass = incident.status === 'open'
+        ? 'bg-danger-subtle text-danger-emphasis border border-danger-subtle'
+        : 'bg-secondary';
+
+    const tr = document.createElement('tr');
+    tr.className = animate ? 'alert-row-enter' : '';
+    tr.innerHTML = `
+        <td><small class="font-monospace text-secondary">${incident.timestamp}</small></td>
+        <td>
+            <div class="fw-semibold">${incident.assetName}</div>
+            <small class="text-secondary font-monospace">${incident.scope}</small>
+        </td>
+        <td><span class="font-monospace small">${incident.sourceIp}</span></td>
+        <td><span class="font-monospace small">${incident.targetIp}</span></td>
+        <td><span class="badge ${severityClass} text-uppercase">${incident.severity}</span></td>
+        <td><span class="font-monospace">${(incident.score * 100).toFixed(1)}%</span></td>
+        <td><span class="badge ${statusClass} text-uppercase">${incident.status}</span></td>
+    `;
+    return tr;
+}
+
+function prependIncidentRow(incident, animate = true) {
+    const tbody = elements.incidentsTable;
+    if (!tbody) return;
+
+    const placeholder = tbody.querySelector('.incidents-placeholder-row');
+    if (placeholder) {
+        placeholder.remove();
+    }
+
+    const row = createIncidentRowElement(incident, animate);
+    tbody.insertBefore(row, tbody.firstChild);
+}
+
 function renderPredictionHistory(predictions) {
     if (!Array.isArray(predictions)) return;
 
@@ -613,6 +736,29 @@ function renderPredictionHistory(predictions) {
 
     state.logs = mapped;
     updateLogsTable();
+}
+
+function renderIncidentHistory(incidents) {
+    if (!Array.isArray(incidents)) return;
+
+    if (incidents.length === 0) {
+        state.incidents = [];
+        updateIncidentTable();
+        return;
+    }
+
+    state.incidents = incidents.slice(0, CONFIG.maxIncidents).map((item) => ({
+        id: item.incident_id || item.flow_id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        timestamp: new Date(item.event_time || item.created_at || Date.now()).toLocaleTimeString('vi-VN'),
+        assetName: item.asset_name || item.asset_id || 'Unknown asset',
+        sourceIp: item.source_ip || item.src_ip_origin || item.src_ip || 'N/A',
+        targetIp: item.target_ip || item.dest_ip_origin || item.dest_ip || 'N/A',
+        severity: String(item.severity || 'unknown').toLowerCase(),
+        score: Number(item.attack_score || 0),
+        status: String(item.status || 'open').toLowerCase(),
+        scope: item.asset_cidr || 'N/A'
+    }));
+    updateIncidentTable();
 }
 
 // ============================================================

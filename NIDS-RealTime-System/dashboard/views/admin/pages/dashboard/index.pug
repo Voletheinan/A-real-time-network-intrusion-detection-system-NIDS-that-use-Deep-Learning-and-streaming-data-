@@ -219,6 +219,34 @@ block main
                                 h4.text-success.mb-1#total-predictions 0
                                 small.text-secondary Predictions
 
+        .row.g-4.mt-1
+            .col-12
+                .card.bg-dark.border.border-secondary
+                    .card-header.bg-transparent.border-secondary.d-flex.justify-content-between.align-items-center
+                        div
+                            h6.mb-0.text-light
+                                i.bi.bi-shield-exclamation.me-2.text-danger
+                                | Security Incidents
+                            small.text-secondary Incident nhắm vào tài sản protected
+                        span.badge.bg-danger#open-incidents-badge 0 open
+                    .card-body.p-0
+                        .table-responsive
+                            table.table.table-dark.table-hover.mb-0
+                                thead
+                                    tr
+                                        th.text-secondary(style="width: 120px") Timestamp
+                                        th.text-secondary Target Asset
+                                        th.text-secondary Source IP
+                                        th.text-secondary Target IP
+                                        th.text-secondary(style="width: 100px") Severity
+                                        th.text-secondary(style="width: 100px") Score
+                                        th.text-secondary(style="width: 100px") Status
+                                tbody#incidents-table
+                                    tr.text-center.text-secondary
+                                        td(colspan="7")
+                                            i.bi.bi-shield-exclamation.fs-4.d-block.mb-2
+                                            | Chưa có incident nào.
+
     //- Scripts
     script(src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js")
     script(src="/socket.io/socket.io.js")

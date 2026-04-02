@@ -76,6 +76,9 @@ class PredictionConsumer:
                 database=mongo_cfg.get("database", "nids"),
                 attacks_collection=mongo_cfg.get("attacks_collection", "attacks"),
                 predictions_collection=mongo_cfg.get("predictions_collection", "predictions"),
+                protected_assets_collection=mongo_cfg.get("protected_assets_collection", "protected_assets"),
+                security_incidents_collection=mongo_cfg.get("security_incidents_collection", "security_incidents"),
+                protected_assets=cfg.section("protected_assets"),
             )
 
         # Elasticsearch config
@@ -237,6 +240,7 @@ class PredictionConsumer:
             "dest_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
             "destination_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
             "protocol": str(protocol_raw) if protocol_raw is not None else None,
+            "target_asset": decision.get("target_asset"),
             "features": features,
         }
 
@@ -245,6 +249,14 @@ class PredictionConsumer:
             payload=dashboard_payload,
             request_kind="prediction",
         )
+
+        incident = decision.get("incident")
+        if isinstance(incident, dict):
+            self._enqueue_dashboard_request(
+                endpoint="/api/incidents",
+                payload=incident,
+                request_kind="incident",
+            )
 
     def _push_system_status(
         self,
@@ -334,16 +346,17 @@ class PredictionConsumer:
                     )
                     response.raise_for_status()
 
-                    if item["kind"] == "prediction":
+                    if item["kind"] in {"prediction", "incident"}:
                         if self._dashboard_available is False:
                             logger.info("Dashboard endpoint recovered: %s", self.dashboard_url)
                         self._dashboard_available = True
                 except RequestException as exc:
-                    if item["kind"] == "prediction":
+                    if item["kind"] in {"prediction", "incident"}:
                         now = time.time()
                         if self._dashboard_available is not False or (now - self._last_dashboard_warning_ts) >= 30:
                             logger.warning(
-                                "Failed to push prediction to dashboard endpoint (%s): %s",
+                                "Failed to push %s to dashboard endpoint (%s): %s",
+                                item["kind"],
                                 self.dashboard_url,
                                 exc,
                             )

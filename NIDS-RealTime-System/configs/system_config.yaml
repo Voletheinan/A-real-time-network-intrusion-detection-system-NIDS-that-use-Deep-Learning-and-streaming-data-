@@ -44,6 +44,16 @@ sensor:
       asn: 64514
       label: localhost
 
+protected_assets:
+  - asset_id: protected-web
+    name: Protected Web via Gateway
+    scope_type: host
+    cidr: 192.168.1.10/32
+    service_type: web
+    enabled: true
+    priority: 100
+    display_url: http://127.0.0.1:8088
+
 flink:
   inference_topology: external_worker
   inference_mode: api
@@ -85,6 +95,8 @@ mongodb:
   database: nids
   attacks_collection: detected_attacks
   predictions_collection: predictions
+  protected_assets_collection: protected_assets
+  security_incidents_collection: security_incidents
 
 elasticsearch:
   hosts:
