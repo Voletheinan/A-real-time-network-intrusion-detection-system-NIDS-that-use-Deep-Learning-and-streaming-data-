@@ -84,8 +84,8 @@ feature_store:
 training:
   enable_retrain: true
   retrain_interval_minutes: 30
-  min_attack_samples: 200
-  require_ground_truth_for_retrain: true
+  min_attack_samples: 1
+  require_ground_truth_for_retrain: false
   validation_split: 0.2
   random_seed: 42
   epochs: 8
@@ -96,9 +96,9 @@ labeling:
   attack_bytes_in_threshold: 100000
   attack_packets_in_threshold: 1000
   attack_entropy_low_threshold: 2.0
-  require_human_confirmation_for_attacks: true
+  require_human_confirmation_for_attacks: false
   enable_auto_signature_labeling: true
-  auto_signature_min_confidence: 0.8
+  auto_signature_min_confidence: 0.75
   min_training_label_confidence: 0.75
   min_training_attack_label_confidence: 0.75
   min_training_benign_label_confidence: 0.55

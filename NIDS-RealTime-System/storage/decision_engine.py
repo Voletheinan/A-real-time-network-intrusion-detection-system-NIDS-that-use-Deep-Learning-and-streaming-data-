@@ -54,7 +54,8 @@ class DecisionEngine:
         ground_truth_available = raw_truth_label in {0, 1}
         training_label = int(raw_truth_label) if ground_truth_available else (1 if attack else 0)
         label_source = "ground_truth_stream" if ground_truth_available else "model_inference"
-        label_status = "ground_truth" if ground_truth_available else "pending_review"
+        # Allow self-training from model-labeled traffic when no ground truth is available.
+        label_status = "ground_truth" if ground_truth_available else "auto_accepted"
         label_confidence = 1.0 if ground_truth_available else (score if attack else (1.0 - score))
 
         idempotency_key = hashlib.sha256(

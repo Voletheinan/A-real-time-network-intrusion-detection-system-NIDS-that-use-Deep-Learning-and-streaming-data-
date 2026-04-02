@@ -68,7 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function setCaption(summary) {
         const displayed = Number(summary?.displayed || 0);
         const map = {
-            pending: 'Các bản ghi đang chờ admin xác nhận',
+            pending: 'Các bản ghi AI đã tự đưa vào retrain, admin có thể xem lại',
             confirmed: 'Các bản ghi đã được xác nhận là tấn công thật',
             false_positive: 'Các bản ghi đã được đánh dấu không phải tấn công',
             all: 'Toàn bộ bản ghi nghi ngờ trong collection detected_attacks',

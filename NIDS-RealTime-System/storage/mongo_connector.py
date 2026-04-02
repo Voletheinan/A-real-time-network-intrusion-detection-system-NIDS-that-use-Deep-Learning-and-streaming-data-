@@ -53,8 +53,8 @@ class MongoConnector:
 
         Training-ready means either:
         - human confirmed ground-truth attack label, or
-        - auto-signature attack label with confidence above threshold when
-          ground truth is not strictly required.
+        - auto-accepted/model-labeled attack with confidence above threshold
+          when ground truth is not strictly required.
         """
         label_filters = [
             {
@@ -66,8 +66,11 @@ class MongoConnector:
             label_filters.append(
                 {
                     "label": 1,
-                    "label_source": "auto_signature",
                     "label_confidence": {"$gte": float(min_auto_confidence)},
+                    "$or": [
+                        {"label_status": {"$in": ["auto_accepted", "auto_signature"]}},
+                        {"label_source": {"$in": ["model_inference", "auto_signature"]}},
+                    ],
                 }
             )
 
@@ -75,7 +78,7 @@ class MongoConnector:
             "event_time": {"$gte": timestamp_iso},
             "$or": label_filters,
         }
-        return self.predictions_collection.count_documents(query)
+        return self.attacks_collection.count_documents(query)
 
     def apply_human_label(
         self,
