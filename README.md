@@ -212,24 +212,4 @@ File requirements dang duoc dung:
 - `NIDS-RealTime-System/feature_store/offline/`: chi sinh ra neu bat feature store
 - MongoDB volumes, Kafka volumes, Elasticsearch volumes, MLflow volume: do Docker quan ly
 
-## 10. Ghi chu quan trong
 
-- Dashboard khong commit `node_modules`; container tu `npm install` luc khoi dong.
-- `requirements.txt` ben trong repo khong con la nguon build chinh; runtime da tach thanh 2 file requirements rieng.
-- He thong hien duoc thiet ke uu tien Docker Compose. Chay tung service bang tay van duoc, nhung can tu set Kafka, Mongo, Redis, MLflow va bootstrap paths.
-- Thu muc `Data/` va `processed_data/` la thanh phan quan trong cua workspace, vi compose dang mount truc tiep model/scaler seed tu day.
-
-## 11. File code quan trong nen doc truoc
-
-- `NIDS-RealTime-System/docker/kafka-docker-compose.yml`
-- `NIDS-RealTime-System/configs/system_config.yaml`
-- `NIDS-RealTime-System/streaming/flink_job.py`
-- `NIDS-RealTime-System/serving/api.py`
-- `NIDS-RealTime-System/orchestration/async_inference_worker.py`
-- `NIDS-RealTime-System/orchestration/prediction_consumer.py`
-- `NIDS-RealTime-System/orchestration/continuous_learning.py`
-- `NIDS-RealTime-System/pipeline/retrain_pipeline.py`
-- `NIDS-RealTime-System/ml/training/train_cnn_lstm.py`
-- `NIDS-RealTime-System/storage/decision_engine.py`
-
-README nay duoc viet lai dua tren code hien tai trong workspace, uu tien hanh vi runtime thuc te thay vi tai lieu cu.
