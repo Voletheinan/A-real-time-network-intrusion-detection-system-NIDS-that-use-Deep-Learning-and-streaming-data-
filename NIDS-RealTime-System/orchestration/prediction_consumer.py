@@ -523,36 +523,48 @@ class PredictionConsumer:
         )
 
         try:
-            for message in self.consumer:
-                try:
-                    self.processed_count += 1
-                    prediction = message.value
+            while True:
+                records = self.consumer.poll(timeout_ms=1000, max_records=100)
+                if not records:
+                    self._push_system_status(
+                        kafka=True,
+                        model=True,
+                        mongodb=self.enable_mongo,
+                        consumer=True,
+                    )
+                    continue
 
-                    # Process the prediction
-                    handled = self.process_prediction(prediction)
-                    commit_succeeded = handled and self._commit_message(message)
-                    if not commit_succeeded:
-                        if handled:
+                for _topic_partition, batch in records.items():
+                    for message in batch:
+                        try:
+                            self.processed_count += 1
+                            prediction = message.value
+
+                            # Process the prediction
+                            handled = self.process_prediction(prediction)
+                            commit_succeeded = handled and self._commit_message(message)
+                            if not commit_succeeded:
+                                if handled:
+                                    self.error_count += 1
+                                self._rewind_message(message)
+                                time.sleep(1.0)
+
+                            # Log progress
+                            if self.processed_count % 100 == 0:
+                                logger.info(
+                                    "Progress | processed=%d | decisions=%d | errors=%d | success_rate=%.1f%%",
+                                    self.processed_count,
+                                    self.decision_count,
+                                    self.error_count,
+                                    100 * self.decision_count / self.processed_count if self.processed_count > 0 else 0,
+                                )
+
+                        except json.JSONDecodeError as exc:
+                            logger.error("Failed to decode message: %s", exc)
                             self.error_count += 1
-                        self._rewind_message(message)
-                        time.sleep(1.0)
-
-                    # Log progress
-                    if self.processed_count % 100 == 0:
-                        logger.info(
-                            "Progress | processed=%d | decisions=%d | errors=%d | success_rate=%.1f%%",
-                            self.processed_count,
-                            self.decision_count,
-                            self.error_count,
-                            100 * self.decision_count / self.processed_count if self.processed_count > 0 else 0,
-                        )
-
-                except json.JSONDecodeError as exc:
-                    logger.error("Failed to decode message: %s", exc)
-                    self.error_count += 1
-                except Exception as exc:
-                    logger.exception("Unexpected error processing message")
-                    self.error_count += 1
+                        except Exception as exc:
+                            logger.exception("Unexpected error processing message")
+                            self.error_count += 1
 
         except KeyboardInterrupt:
             logger.info("Consumer interrupted by user")

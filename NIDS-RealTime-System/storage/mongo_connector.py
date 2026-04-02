@@ -66,13 +66,15 @@ class MongoConnector:
             asset_id = asset.get("asset_id")
             if not asset_id:
                 continue
+            now_iso = datetime.now(timezone.utc).isoformat()
             payload = {
                 **asset,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": now_iso,
+                "updated_at": now_iso,
             }
             self.protected_assets_collection.update_one(
                 {"asset_id": asset_id},
-                {"$set": payload},
+                {"$setOnInsert": payload},
                 upsert=True,
             )
 
