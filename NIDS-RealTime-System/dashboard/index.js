@@ -105,10 +105,10 @@ function storeRecentPrediction(prediction, normalizedLabel) {
     const enrichedPrediction = {
         ...prediction,
         event_time: prediction.event_time || prediction.timestamp || null,
-        src_ip: prediction.src_ip || prediction.source_ip || features.src_ip || null,
-        source_ip: prediction.source_ip || prediction.src_ip || features.src_ip || null,
-        dest_ip: prediction.dest_ip || prediction.destination_ip || features.dest_ip || null,
-        destination_ip: prediction.destination_ip || prediction.dest_ip || features.dest_ip || null,
+        src_ip: prediction.src_ip_origin || prediction.src_ip || prediction.source_ip || features.src_ip_origin || features.src_ip || null,
+        source_ip: prediction.src_ip_origin || prediction.source_ip || prediction.src_ip || features.src_ip_origin || features.src_ip || null,
+        dest_ip: prediction.dest_ip_origin || prediction.dest_ip || prediction.destination_ip || features.dest_ip_origin || features.dest_ip || null,
+        destination_ip: prediction.dest_ip_origin || prediction.destination_ip || prediction.dest_ip || features.dest_ip_origin || features.dest_ip || null,
         protocol: prediction.protocol || features.proto || 'TCP'
     };
     const dedupeKey = String(

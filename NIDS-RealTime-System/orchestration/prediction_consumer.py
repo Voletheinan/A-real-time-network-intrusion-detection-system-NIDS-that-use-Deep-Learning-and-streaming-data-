@@ -207,13 +207,13 @@ class PredictionConsumer:
         if not self.dashboard_url:
             return
 
-        src_ip_raw = decision.get("src_ip")
+        src_ip_raw = decision.get("src_ip_origin") or decision.get("src_ip")
         if src_ip_raw is None and isinstance(features, dict):
-            src_ip_raw = features.get("src_ip")
+            src_ip_raw = features.get("src_ip_origin", features.get("src_ip"))
 
-        dest_ip_raw = decision.get("dest_ip")
+        dest_ip_raw = decision.get("dest_ip_origin") or decision.get("dest_ip")
         if dest_ip_raw is None and isinstance(features, dict):
-            dest_ip_raw = features.get("dest_ip")
+            dest_ip_raw = features.get("dest_ip_origin", features.get("dest_ip"))
 
         protocol_raw = features.get("proto") if isinstance(features, dict) else None
 
@@ -228,6 +228,10 @@ class PredictionConsumer:
             "event_time": decision.get("event_time"),
             "timestamp": decision.get("event_time"),
             "idempotency_key": decision.get("idempotency_key"),
+            "src_ip_origin": decision.get("src_ip_origin"),
+            "dest_ip_origin": decision.get("dest_ip_origin"),
+            "src_asn": decision.get("src_asn"),
+            "dest_asn": decision.get("dest_asn"),
             "src_ip": str(src_ip_raw) if src_ip_raw is not None else None,
             "source_ip": str(src_ip_raw) if src_ip_raw is not None else None,
             "dest_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
@@ -446,8 +450,12 @@ class PredictionConsumer:
                 "window_start_ms": prediction.get("window_start_ms"),
                 "window_end_ms": prediction.get("window_end_ms"),
                 "event_count": prediction.get("event_count"),
-                "src_ip": prediction.get("src_ip") or normalized_features.get("src_ip"),
-                "dest_ip": prediction.get("dest_ip") or normalized_features.get("dest_ip"),
+                "src_ip": prediction.get("src_ip_origin") or prediction.get("src_ip") or normalized_features.get("src_ip_origin") or normalized_features.get("src_ip"),
+                "dest_ip": prediction.get("dest_ip_origin") or prediction.get("dest_ip") or normalized_features.get("dest_ip_origin") or normalized_features.get("dest_ip"),
+                "src_ip_origin": prediction.get("src_ip_origin"),
+                "dest_ip_origin": prediction.get("dest_ip_origin"),
+                "src_asn": prediction.get("src_asn"),
+                "dest_asn": prediction.get("dest_asn"),
                 "ground_truth_label": prediction.get("ground_truth_label"),
                 "ground_truth_label_name": prediction.get("ground_truth_label_name"),
                 "features": normalized_features,

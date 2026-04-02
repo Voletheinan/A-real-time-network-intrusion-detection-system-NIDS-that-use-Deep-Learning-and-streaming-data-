@@ -121,6 +121,7 @@ services:
       - "8088:80"
     volumes:
       - ../lab/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+      - gateway-sensor-logs:/var/log/nids
     networks:
       external-net:
         ipv4_address: 10.10.0.2
@@ -128,6 +129,33 @@ services:
         ipv4_address: 192.168.1.2
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 3 sensor that converts real gateway traffic into raw Kafka flow events
+  sensor:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-sensor
+    command: python -m lab.sensor.service --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_SENSOR_LOG_PATH: /var/log/nids/access.sensor.json
+    depends_on:
+      kafka:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+      - gateway-sensor-logs:/var/log/nids:ro
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/log/nids/access.sensor.json || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -505,6 +533,7 @@ volumes:
   mongodb-data:
   elasticsearch-data:
   mlflow-data:
+  gateway-sensor-logs:
 
 networks:
   nids-network:

@@ -23,6 +23,27 @@ kafka:
 ingestion:
   mode: fixed
 
+sensor:
+  log_path: /var/log/nids/access.sensor.json
+  read_from_start: false
+  poll_interval_seconds: 0.25
+  flow_window_seconds: 2.0
+  idle_flush_seconds: 2.0
+  ignore_paths:
+    - /health
+    - /favicon.ico
+  default_unknown_asn: 0
+  asn_mappings:
+    - cidr: 10.10.0.0/24
+      asn: 64512
+      label: lab-external
+    - cidr: 192.168.1.0/24
+      asn: 64513
+      label: lab-protected
+    - cidr: 127.0.0.0/8
+      asn: 64514
+      label: localhost
+
 flink:
   inference_topology: external_worker
   inference_mode: api
