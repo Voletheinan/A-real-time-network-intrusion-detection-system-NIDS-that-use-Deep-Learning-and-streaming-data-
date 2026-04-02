@@ -1,0 +1,153 @@
+{
+  "model_path": "..\\Data\\models\\cnn_lstm_luflow.keras",
+  "data_path": "..\\processed_data\\test_processed.csv",
+  "metadata_path": "..\\Data\\models\\model_metadata.json",
+  "feature_columns_source": "feature_list:..\\processed_data\\feature_names.txt",
+  "feature_columns": [
+    "avg_ipt",
+    "bytes_in",
+    "bytes_out",
+    "dest_ip",
+    "dest_port",
+    "entropy",
+    "num_pkts_in",
+    "num_pkts_out",
+    "proto",
+    "src_ip",
+    "src_port",
+    "time_end",
+    "time_start",
+    "total_entropy",
+    "duration"
+  ],
+  "label_names_source": "label_mapping:..\\processed_data\\label_mapping.csv",
+  "label_names": [
+    "benign",
+    "malicious",
+    "outlier"
+  ],
+  "samples": 293693,
+  "num_features": 15,
+  "class_distribution": {
+    "0": 89992,
+    "1": 122952,
+    "2": 80749
+  },
+  "apply_scaler": false,
+  "scaler_path": null,
+  "model_input_shape": [
+    null,
+    15,
+    1
+  ],
+  "compiled_metrics": {
+    "accuracy": 0.6587286591529846,
+    "loss": 0.8567682504653931
+  },
+  "metrics": {
+    "accuracy": 0.6587286724572938,
+    "precision_macro": 0.7048537585387464,
+    "recall_macro": 0.6847408330342274,
+    "f1_macro": 0.6771667464854302,
+    "precision_weighted": 0.7036256810221957,
+    "recall_weighted": 0.6587286724572938,
+    "f1_weighted": 0.6647540894694761
+  },
+  "classification_report": {
+    "benign": {
+      "precision": 0.9977397260273972,
+      "recall": 0.8093497199751089,
+      "f1-score": 0.8937248453911848,
+      "support": 89992.0
+    },
+    "malicious": {
+      "precision": 0.6321617042400959,
+      "recall": 0.47642982627366776,
+      "f1-score": 0.5433573730955639,
+      "support": 122952.0
+    },
+    "outlier": {
+      "precision": 0.4846598453487464,
+      "recall": 0.7684429528539053,
+      "f1-score": 0.594418020969542,
+      "support": 80749.0
+    },
+    "accuracy": 0.6587286724572938,
+    "macro avg": {
+      "precision": 0.7048537585387464,
+      "recall": 0.6847408330342274,
+      "f1-score": 0.6771667464854302,
+      "support": 293693.0
+    },
+    "weighted avg": {
+      "precision": 0.7036256810221957,
+      "recall": 0.6587286724572938,
+      "f1-score": 0.6647540894694761,
+      "support": 293693.0
+    }
+  },
+  "classification_report_text": "              precision    recall  f1-score   support\n\n      benign     0.9977    0.8093    0.8937     89992\n   malicious     0.6322    0.4764    0.5434    122952\n     outlier     0.4847    0.7684    0.5944     80749\n\n    accuracy                         0.6587    293693\n   macro avg     0.7049    0.6847    0.6772    293693\nweighted avg     0.7036    0.6587    0.6648    293693\n",
+  "confusion_matrix": [
+    [
+      72835,
+      15399,
+      1758
+    ],
+    [
+      153,
+      58578,
+      64221
+    ],
+    [
+      12,
+      18686,
+      62051
+    ]
+  ],
+  "confusion_matrix_normalized": [
+    [
+      0.8093497199751089,
+      0.1711152102409103,
+      0.0195350697839808
+    ],
+    [
+      0.0012443880538746828,
+      0.47642982627366776,
+      0.5223257856724576
+    ],
+    [
+      0.00014860865150032818,
+      0.23140843849459436,
+      0.7684429528539053
+    ]
+  ],
+  "per_class_summary": [
+    {
+      "class_id": 0,
+      "label_name": "benign",
+      "support": 89992,
+      "correct": 72835,
+      "recall": 0.8093497199751089
+    },
+    {
+      "class_id": 1,
+      "label_name": "malicious",
+      "support": 122952,
+      "correct": 58578,
+      "recall": 0.47642982627366776
+    },
+    {
+      "class_id": 2,
+      "label_name": "outlier",
+      "support": 80749,
+      "correct": 62051,
+      "recall": 0.7684429528539053
+    }
+  ],
+  "artifacts": {
+    "metrics_json": "ml\\evaluation_reports\\feature_file_order\\cnn_lstm_luflow-test_processed-20260401-162337-metrics.json",
+    "confusion_matrix_csv": "ml\\evaluation_reports\\feature_file_order\\cnn_lstm_luflow-test_processed-20260401-162337-confusion_matrix.csv",
+    "confusion_matrix_normalized_csv": "ml\\evaluation_reports\\feature_file_order\\cnn_lstm_luflow-test_processed-20260401-162337-confusion_matrix_normalized.csv",
+    "confusion_matrix_image": "ml\\evaluation_reports\\feature_file_order\\cnn_lstm_luflow-test_processed-20260401-162337-confusion_matrix.png"
+  }
+}

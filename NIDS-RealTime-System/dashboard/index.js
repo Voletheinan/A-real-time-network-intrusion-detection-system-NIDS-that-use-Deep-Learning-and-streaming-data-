@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -7,6 +9,10 @@ const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const flash = require('express-flash');
 const moment = require('moment')
+const {
+    listSuspectedAttacks,
+    reviewSuspectedAttack,
+} = require('./services/suspected-attacks.service');
 
 // Route
 const clientRoutes = require('./routers/client/index.route');
@@ -34,6 +40,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 // set view engine PUG
 app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'pug');
+app.disable('view cache');
 
 //Flash message
 app.use(cookieParser('afasdhgwerw'));
@@ -43,6 +50,7 @@ app.use(flash());
 // App local variables
 app.locals.moment = moment;
 app.locals.prefixAdmin = system.prefixAdmin;
+app.locals.assetVersion = process.env.NIDS_ASSET_VERSION || Date.now();
 
 // TinyMCE
 app.use('/tinymce', express.static(path.join(__dirname, 'node_modules', 'tinymce')));
@@ -107,8 +115,10 @@ function storeRecentPrediction(prediction, normalizedLabel) {
         event_time: prediction.event_time || prediction.timestamp || null,
         src_ip: prediction.src_ip || prediction.source_ip || features.src_ip || null,
         source_ip: prediction.source_ip || prediction.src_ip || features.src_ip || null,
+        src_port: prediction.src_port || prediction.source_port || features.src_port || null,
         dest_ip: prediction.dest_ip || prediction.destination_ip || features.dest_ip || null,
         destination_ip: prediction.destination_ip || prediction.dest_ip || features.dest_ip || null,
+        dest_port: prediction.dest_port || prediction.destination_port || features.dest_port || null,
         protocol: prediction.protocol || features.proto || 'TCP'
     };
     const dedupeKey = String(
@@ -269,6 +279,49 @@ app.post('/api/stats/reset', (req, res) => {
     res.json({ success: true });
 });
 
+app.get('/api/suspected-attacks', async (req, res) => {
+    try {
+        const payload = await listSuspectedAttacks({
+            status: req.query.status || 'pending',
+            limit: req.query.limit || 40,
+        });
+
+        dashboardState.systemStatus.mongodb = true;
+        return res.json(payload);
+    } catch (error) {
+        dashboardState.systemStatus.mongodb = false;
+        console.error('Failed to load suspected attacks:', error);
+        return res.status(503).json({
+            success: false,
+            message: 'Không tải được dữ liệu nghi ngờ từ MongoDB',
+        });
+    }
+});
+
+app.post('/api/suspected-attacks/:recordKey/review', async (req, res) => {
+    try {
+        const result = await reviewSuspectedAttack({
+            recordKey: req.params.recordKey,
+            decision: req.body?.decision,
+            reviewer: req.body?.reviewer,
+            notes: req.body?.notes,
+        });
+
+        dashboardState.systemStatus.mongodb = true;
+        return res.json({
+            success: true,
+            ...result,
+        });
+    } catch (error) {
+        dashboardState.systemStatus.mongodb = false;
+        console.error('Failed to review suspected attack:', error);
+        return res.status(400).json({
+            success: false,
+            message: error.message || 'Không cập nhật được trạng thái xác nhận',
+        });
+    }
+});
+
 // Attack Simulation - inject fake attack traffic
 app.post('/api/attack-simulation', (req, res) => {
     const { source_ip, source_port, dest_ip, dest_port, protocol, entropy, attack_type } = req.body;
@@ -281,8 +334,12 @@ app.post('/api/attack-simulation', (req, res) => {
             prediction: 'malicious',
             class_name: 'malicious',
             confidence: confidence,
+            attack_score: Number(confidence),
+            event_time: new Date().toISOString(),
             src_ip: source_ip || '10.0.0.1',
+            src_port: source_port || '51515',
             dest_ip: dest_ip || '192.168.1.1',
+            dest_port: dest_port || '445',
             protocol: protocol || 'TCP',
             attack_type: attack_type,
             entropy: entropy,

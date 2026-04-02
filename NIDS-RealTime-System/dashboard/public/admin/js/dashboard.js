@@ -13,6 +13,48 @@ const CONFIG = {
     maxLogs: 50,
     maxVisibleLogs: 20,
     updateInterval: 1000,
+    thresholds: {
+        medium: 0.75,
+        high: 0.9,
+        critical: 0.95,
+        bytesIn: 100000,
+        packets: 1000,
+        entropyLow: 2.0
+    },
+    suspiciousPorts: [22, 23, 445, 3389],
+    protocolMap: {
+        1: 'ICMP',
+        6: 'TCP',
+        17: 'UDP'
+    },
+    serviceMap: {
+        20: 'FTP-Data',
+        21: 'FTP',
+        22: 'SSH',
+        23: 'Telnet',
+        25: 'SMTP',
+        53: 'DNS',
+        80: 'HTTP',
+        110: 'POP3',
+        123: 'NTP',
+        143: 'IMAP',
+        161: 'SNMP',
+        389: 'LDAP',
+        443: 'HTTPS',
+        445: 'SMB',
+        465: 'SMTPS',
+        587: 'Submission',
+        993: 'IMAPS',
+        995: 'POP3S',
+        1433: 'MSSQL',
+        1521: 'Oracle',
+        3306: 'MySQL',
+        3389: 'RDP',
+        5432: 'PostgreSQL',
+        6379: 'Redis',
+        8080: 'HTTP-Alt',
+        8443: 'HTTPS-Alt'
+    },
     chartColors: {
         benign: 'rgba(63, 185, 80, 1)',
         benignBg: 'rgba(63, 185, 80, 0.15)',
@@ -26,6 +68,8 @@ const CONFIG = {
         text: '#8b949e'
     }
 };
+
+const SUSPICIOUS_PORTS = new Set(CONFIG.suspiciousPorts);
 
 // ============================================================
 // State Management
@@ -306,6 +350,28 @@ function initSocket() {
     });
 }
 
+function ensureLogsFeedLayout() {
+    const currentContainer = elements.alertsTable;
+    if (!currentContainer) return;
+
+    if (currentContainer.tagName.toLowerCase() === 'tbody') {
+        const table = currentContainer.closest('table');
+        const cardBody = table?.closest('.card-body');
+        if (cardBody) {
+            const feed = document.createElement('div');
+            feed.id = 'alerts-table';
+            feed.className = 'logs-feed';
+            cardBody.innerHTML = '';
+            cardBody.appendChild(feed);
+            elements.alertsTable = feed;
+        }
+    }
+
+    if (elements.alertsTable) {
+        elements.alertsTable.classList.add('logs-feed');
+    }
+}
+
 // ============================================================
 // Event Handlers
 // ============================================================
@@ -348,6 +414,281 @@ function extractConfidenceScore(data) {
     return null;
 }
 
+function safeNumber(rawValue, fallback = 0) {
+    const num = Number(rawValue);
+    return Number.isFinite(num) ? num : fallback;
+}
+
+function safeInt(rawValue, fallback = null) {
+    const num = Number(rawValue);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.trunc(num);
+}
+
+function getFeatures(data) {
+    return data?.features && typeof data.features === 'object' ? data.features : {};
+}
+
+function getOperatorView(data) {
+    return data?.operator_view && typeof data.operator_view === 'object'
+        ? data.operator_view
+        : {};
+}
+
+function escapeHtml(rawValue) {
+    return String(rawValue ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+
+function buildStableAlias(rawValue, prefix) {
+    if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+        return `${prefix}-UNK`;
+    }
+
+    const text = String(rawValue).trim();
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+    }
+
+    const numeric = Math.abs(hash) % 1000;
+    return `${prefix}-${String(numeric).padStart(3, '0')}`;
+}
+
+function formatLogTime(data, operatorView) {
+    const rawTime = data?.event_time || data?.timestamp || data?._received_at;
+    if (rawTime !== undefined && rawTime !== null) {
+        const parsed = new Date(rawTime);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toLocaleTimeString('vi-VN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+        }
+    }
+
+    return operatorView.time || new Date().toLocaleTimeString('vi-VN');
+}
+
+function buildClassification(data, operatorView) {
+    if (typeof operatorView.class === 'string' && operatorView.class.trim()) {
+        return operatorView.class.trim();
+    }
+
+    const normalized = normalizePredictionLabel(data);
+    if (normalized === 'malicious') return 'Attack';
+    if (normalized === 'outlier') return 'Outlier';
+    return 'Normal';
+}
+
+function mapProtocolName(rawValue) {
+    if (typeof rawValue === 'string' && rawValue.trim()) {
+        const normalized = rawValue.trim().toUpperCase();
+        if (normalized === 'TCP' || normalized === 'UDP' || normalized === 'ICMP') {
+            return normalized;
+        }
+    }
+
+    const numeric = safeInt(rawValue);
+    return CONFIG.protocolMap[numeric] || 'Unknown';
+}
+
+function mapServiceName(destPort, protocolValue) {
+    const port = safeInt(destPort);
+    if (port === null) return 'Unknown Service';
+
+    const mapped = CONFIG.serviceMap[port];
+    if (mapped) return mapped;
+
+    const protocolName = mapProtocolName(protocolValue);
+    return protocolName !== 'Unknown' ? `${protocolName}/${port}` : `Port ${port}`;
+}
+
+function inferFallbackLevel(classification, score) {
+    const confidence = score ?? 0;
+
+    if (confidence >= CONFIG.thresholds.critical) return 'Critical';
+    if (confidence >= CONFIG.thresholds.high) return 'High';
+    if (confidence >= CONFIG.thresholds.medium) return 'Medium';
+    if (classification === 'Attack') return 'Medium';
+    return 'Low';
+}
+
+function inferFallbackReasons(features, score) {
+    const reasons = [];
+    const destPort = safeInt(features.dest_port);
+    const bytesIn = safeNumber(features.bytes_in);
+    const numPktsIn = safeNumber(features.num_pkts_in);
+    const numPktsOut = safeNumber(features.num_pkts_out);
+    const entropy = safeNumber(features.entropy);
+    const duration = safeNumber(features.duration);
+    const totalPackets = numPktsIn + numPktsOut;
+
+    if (SUSPICIOUS_PORTS.has(destPort)) reasons.push('suspicious_port');
+    if (totalPackets >= CONFIG.thresholds.packets) reasons.push('high_packet_rate');
+    if (bytesIn >= CONFIG.thresholds.bytesIn) reasons.push('large_inbound_transfer');
+    if (entropy > 0 && entropy <= CONFIG.thresholds.entropyLow) reasons.push('low_entropy_payload');
+    if (duration > 0 && duration <= 0.1 && totalPackets >= 100) reasons.push('short_burst_duration');
+    if ((score ?? 0) >= CONFIG.thresholds.high) reasons.push('elevated_attack_score');
+    else if ((score ?? 0) >= CONFIG.thresholds.medium) reasons.push('moderate_attack_score');
+
+    return reasons;
+}
+
+function inferFallbackBehavior(classification, serviceName, reasonCodes) {
+    const reasonSet = new Set(reasonCodes);
+    const namedService = serviceName !== 'Unknown Service' ? serviceName : 'destination service';
+
+    if (reasonSet.has('high_packet_rate') && reasonSet.has('suspicious_port')) {
+        return `Burst toward ${namedService}`;
+    }
+    if (reasonSet.has('short_burst_duration') || reasonSet.has('high_packet_rate')) {
+        return 'Packet burst';
+    }
+    if (reasonSet.has('large_inbound_transfer') && reasonSet.has('low_entropy_payload')) {
+        return 'Low-entropy bulk transfer';
+    }
+    if (reasonSet.has('large_inbound_transfer')) {
+        return 'Large inbound transfer';
+    }
+    if (reasonSet.has('suspicious_port')) {
+        return `Sensitive ${namedService} access`;
+    }
+    if (classification === 'Outlier') {
+        return 'Abnormal traffic pattern';
+    }
+    if (classification === 'Attack') {
+        return 'Suspicious traffic';
+    }
+    return 'Baseline traffic';
+}
+
+function inferFallbackAction(level, classification, serviceName, reasonCodes) {
+    const namedService = serviceName !== 'Unknown Service' ? serviceName : 'destination service';
+
+    if (level === 'Critical') {
+        return `Inspect ${namedService} immediately; isolate host and block source if repeated`;
+    }
+    if (level === 'High') {
+        return `Check ${namedService} logs and consider temporary rate-limit or block`;
+    }
+    if (level === 'Medium') {
+        if (classification === 'Outlier') {
+            return `Review ${namedService} and monitor the source for recurrence`;
+        }
+        return `Inspect ${namedService} access and monitor the source closely`;
+    }
+    if (classification === 'Normal' && reasonCodes.includes('within_normal_profile')) {
+        return 'Continue monitoring';
+    }
+    return 'Monitor this flow and collect more context';
+}
+
+function parseScorePercent(scoreText, fallbackPercent) {
+    const numeric = Number.parseFloat(String(scoreText || '').replace('%', ''));
+    if (Number.isFinite(numeric)) {
+        return Math.max(0, Math.min(100, numeric));
+    }
+    return Math.max(0, Math.min(100, fallbackPercent));
+}
+
+function formatReasonCodeLabel(reasonCode) {
+    const normalized = String(reasonCode || '').trim();
+    if (!normalized) return 'Unknown';
+
+    return normalized
+        .split('_')
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
+function renderReasonChips(reasonCodes) {
+    if (!Array.isArray(reasonCodes) || reasonCodes.length === 0) {
+        return '<span class="reason-chip">No context</span>';
+    }
+
+    return reasonCodes
+        .map((reasonCode) => `<span class="reason-chip">${escapeHtml(formatReasonCodeLabel(reasonCode))}</span>`)
+        .join('');
+}
+
+function buildOperatorLog(data) {
+    const operatorView = getOperatorView(data);
+    const features = getFeatures(data);
+    const scoreValue = extractConfidenceScore(data);
+    const classification = buildClassification(data, operatorView);
+    const level = operatorView.level || inferFallbackLevel(classification, scoreValue);
+    const destPort = data?.dest_port ?? features.dest_port;
+    const protocolValue = data?.protocol ?? features.proto;
+    const service = operatorView.service || mapServiceName(destPort, protocolValue);
+    const reasonCodes = Array.isArray(operatorView.reason_codes) && operatorView.reason_codes.length > 0
+        ? operatorView.reason_codes
+        : inferFallbackReasons(features, scoreValue);
+    const reason = operatorView.reason || (
+        reasonCodes.length > 0
+            ? reasonCodes.join(' + ')
+            : (classification === 'Normal' ? 'within_normal_profile' : 'model_flagged_traffic')
+    );
+    const scoreText = operatorView.score || `${Math.round((scoreValue ?? 0) * 100)}%`;
+    const scorePercent = parseScorePercent(scoreText, Math.round((scoreValue ?? 0) * 100));
+
+    return {
+        id: data?.id || data?.flow_id || data?._received_at || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        timestamp: formatLogTime(data, operatorView),
+        level,
+        classification,
+        source: operatorView.source || buildStableAlias(data?.src_ip ?? data?.source_ip ?? features.src_ip, 'SRC'),
+        destination: operatorView.destination || buildStableAlias(data?.dest_ip ?? data?.destination_ip ?? features.dest_ip, 'DST'),
+        service,
+        behavior: operatorView.behavior || inferFallbackBehavior(classification, service, reasonCodes),
+        reason,
+        reasonCodes,
+        scoreText,
+        scorePercent,
+        action: operatorView.action || inferFallbackAction(level, classification, service, reasonCodes)
+    };
+}
+
+function getLevelBadgeClass(level) {
+    switch (String(level || '').toLowerCase()) {
+        case 'critical':
+            return 'level-critical';
+        case 'high':
+            return 'level-high';
+        case 'medium':
+            return 'level-medium';
+        default:
+            return 'level-low';
+    }
+}
+
+function getClassificationBadgeClass(classification) {
+    switch (String(classification || '').toLowerCase()) {
+        case 'attack':
+            return 'class-attack';
+        case 'outlier':
+            return 'class-outlier';
+        default:
+            return 'class-normal';
+    }
+}
+
+function getScoreColor(log) {
+    if (log.level === 'Critical' || log.level === 'High' || log.classification === 'Attack') {
+        return '#f85149';
+    }
+    if (log.level === 'Medium' || log.classification === 'Outlier') {
+        return '#d29922';
+    }
+    return '#3fb950';
+}
+
 function handlePrediction(data) {
     const now = Date.now();
     state.latency = now - state.lastMessageTime;
@@ -379,31 +720,14 @@ function handlePrediction(data) {
     }
     
     // Incremental prepend: new record on top, old records move down
-    addLog(data, prediction, true);
+    addLog(data, true);
     
     updateStatsDisplay();
     updateLastUpdate();
 }
 
-function addLog(data, prediction, animate = true) {
-    const confidenceScore = extractConfidenceScore(data);
-    const confidencePercent = confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0';
-    const features = data.features && typeof data.features === 'object' ? data.features : {};
-    const srcIp = data.src_ip ?? data.source_ip ?? features.src_ip ?? 'N/A';
-    const destIp = data.dest_ip ?? data.destination_ip ?? features.dest_ip ?? 'N/A';
-    const protocol = data.protocol ?? features.proto ?? 'TCP';
-    const ts = data.event_time || data.timestamp || Date.now();
-    const tsText = new Date(ts).toLocaleTimeString('vi-VN');
-
-    const log = {
-        id: data.id || data.flow_id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-        timestamp: tsText,
-        srcIp,
-        destIp,
-        protocol,
-        label: prediction,
-        confidence: confidencePercent
-    };
+function addLog(data, animate = true) {
+    const log = buildOperatorLog(data);
 
     state.logs.unshift(log);
     if (state.logs.length > CONFIG.maxLogs) {
@@ -515,6 +839,8 @@ function animateValue(element, value) {
 function updateLogsTable() {
     const tbody = elements.alertsTable;
     if (!tbody) return;
+
+    ensureLogsFeedLayout();
     
     if (state.logs.length === 0) {
         showEmptyLogsPlaceholder(tbody);
@@ -535,48 +861,79 @@ function updateLogsTable() {
 
 function showEmptyLogsPlaceholder(tbody) {
     tbody.innerHTML = `
-        <tr class="text-center text-secondary logs-placeholder-row">
-            <td colspan="6">
-                <i class="bi bi-inbox fs-4 d-block mb-2"></i>
-                Đang chờ dữ liệu...
-            </td>
-        </tr>
+        <div class="logs-empty logs-placeholder-row">
+            <i class="bi bi-inbox fs-4"></i>
+            <div>
+                <div class="fw-semibold">Chưa có sự kiện mới</div>
+                <small class="text-secondary">Dòng sự kiện sẽ xuất hiện ở đây theo dạng feed, không cần kéo ngang</small>
+            </div>
+        </div>
     `;
 }
 
 function createLogRowElement(log, animate = false) {
-    const rowClass = log.label === 'malicious' ? 'row-malicious' :
-                     log.label === 'outlier' ? 'row-outlier' : '';
-    const labelClass = log.label === 'malicious' ? 'label-malicious' :
-                       log.label === 'outlier' ? 'label-outlier' : 'label-benign';
-    const labelText = log.label === 'malicious' ? 'Malicious' :
-                      log.label === 'outlier' ? 'Outlier' : 'Benign';
-    const confColor = parseFloat(log.confidence) > 70 ?
-                      (log.label === 'malicious' ? '#f85149' : '#3fb950') : '#d29922';
+    const cardClass = log.classification === 'Attack'
+        ? 'log-card--attack'
+        : (log.classification === 'Outlier' ? 'log-card--outlier' : 'log-card--normal');
+    const levelClass = getLevelBadgeClass(log.level);
+    const classificationClass = getClassificationBadgeClass(log.classification);
+    const confColor = getScoreColor(log);
 
-    const tr = document.createElement('tr');
-    tr.className = `alert-row ${rowClass} ${animate ? 'alert-row-enter' : ''}`.trim();
-    tr.innerHTML = `
-        <td><small class="font-monospace text-secondary">${log.timestamp}</small></td>
-        <td><span class="font-monospace small">${log.srcIp}</span></td>
-        <td><span class="font-monospace small">${log.destIp}</span></td>
-        <td><span class="badge badge-protocol">${log.protocol}</span></td>
-        <td><span class="badge ${labelClass}">${labelText}</span></td>
-        <td>
-            <div class="d-flex align-items-center gap-2">
-                <div class="confidence-bar flex-grow-1">
-                    <div class="confidence-bar-fill" style="width: ${log.confidence}%; background: ${confColor}"></div>
+    const article = document.createElement('article');
+    article.className = `alert-row log-card ${cardClass} ${animate ? 'alert-row-enter' : ''}`.trim();
+    article.innerHTML = `
+        <div class="log-card-main">
+            <div class="log-card-top">
+                <div class="log-badge-row">
+                    <span class="log-time-chip">${escapeHtml(log.timestamp)}</span>
+                    <span class="badge ${levelClass}">${escapeHtml(log.level)}</span>
+                    <span class="badge ${classificationClass}">${escapeHtml(log.classification)}</span>
+                    <span class="service-chip">${escapeHtml(log.service)}</span>
                 </div>
-                <small class="font-monospace" style="color: ${confColor}">${log.confidence}%</small>
+                <div class="log-score-panel">
+                    <span class="log-section-label">Risk Score</span>
+                    <div class="log-score-row">
+                        <div class="confidence-bar score-meter">
+                            <div class="confidence-bar-fill" style="width: ${log.scorePercent}%; background: ${confColor}"></div>
+                        </div>
+                        <small class="font-monospace score-value" style="color: ${confColor}">${escapeHtml(log.scoreText)}</small>
+                    </div>
+                </div>
             </div>
-        </td>
+            <div class="log-route">
+                <span class="alias-chip font-monospace">${escapeHtml(log.source)}</span>
+                <span class="route-arrow">
+                    <i class="bi bi-arrow-right"></i>
+                </span>
+                <span class="alias-chip font-monospace">${escapeHtml(log.destination)}</span>
+            </div>
+            <div class="log-detail-grid">
+                <div class="log-detail-block">
+                    <span class="log-section-label">Observed Behavior</span>
+                    <div class="log-behavior-text">${escapeHtml(log.behavior)}</div>
+                </div>
+                <div class="log-detail-block">
+                    <span class="log-section-label">Detection Signals</span>
+                    <div class="reason-list" title="${escapeHtml(log.reason)}">
+                        ${renderReasonChips(log.reasonCodes)}
+                    </div>
+                </div>
+            </div>
+        </div>
+        <aside class="log-action-panel">
+            <span class="log-section-label">Recommended Action</span>
+            <div class="action-text" title="${escapeHtml(log.action)}">${escapeHtml(log.action)}</div>
+            <div class="log-secondary-text">Review this event in context before applying permanent blocking.</div>
+        </aside>
     `;
-    return tr;
+    return article;
 }
 
 function prependLogRow(log, animate = true) {
     const tbody = elements.alertsTable;
     if (!tbody) return;
+
+    ensureLogsFeedLayout();
 
     const placeholder = tbody.querySelector('.logs-placeholder-row');
     if (placeholder) {
@@ -597,19 +954,7 @@ function renderPredictionHistory(predictions) {
         return;
     }
 
-    const mapped = predictions.slice(0, CONFIG.maxLogs).map((item) => {
-        const confidenceScore = extractConfidenceScore(item);
-        const features = item.features && typeof item.features === 'object' ? item.features : {};
-        return {
-            id: item.id || item.flow_id || item._received_at || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-            timestamp: new Date(item.event_time || item.timestamp || item._received_at || Date.now()).toLocaleTimeString('vi-VN'),
-            srcIp: item.src_ip ?? item.source_ip ?? features.src_ip ?? 'N/A',
-            destIp: item.dest_ip ?? item.destination_ip ?? features.dest_ip ?? 'N/A',
-            protocol: item.protocol ?? features.proto ?? 'TCP',
-            label: normalizePredictionLabel(item),
-            confidence: confidenceScore !== null ? (confidenceScore * 100).toFixed(1) : '0.0'
-        };
-    });
+    const mapped = predictions.slice(0, CONFIG.maxLogs).map((item) => buildOperatorLog(item));
 
     state.logs = mapped;
     updateLogsTable();
@@ -743,6 +1088,7 @@ function startDemoMode() {
 document.addEventListener('DOMContentLoaded', () => {
     console.log('NIDS Dashboard initializing...');
     
+    ensureLogsFeedLayout();
     initCharts();
     initSocket();
     startChartUpdates();
