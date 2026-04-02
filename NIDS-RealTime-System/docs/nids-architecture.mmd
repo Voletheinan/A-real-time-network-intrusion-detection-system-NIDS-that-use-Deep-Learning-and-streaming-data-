@@ -1,0 +1,81 @@
+---
+config:
+  flowchart:
+    defaultRenderer: elk
+---
+flowchart LR
+
+  BINANCE@{ img: "https://cdn.simpleicons.org/docker/2496ED", label: "Docker runtime", pos: "b", w: 64, h: 64, constraint: "on" }
+
+  subgraph ING["Ingestion & Streaming namespace"]
+    direction TB
+    SIM@{ img: "https://cdn.simpleicons.org/python/3776AB", label: "Traffic Simulator", pos: "b", w: 72, h: 72, constraint: "on" }
+    PROD["Producer service\nPython JSON event sender"]
+    KRAW@{ img: "https://cdn.simpleicons.org/apachekafka/231F20", label: "Kafka\nnetwork-traffic-raw", pos: "b", w: 72, h: 72, constraint: "on" }
+    FLINK@{ img: "https://cdn.simpleicons.org/apacheflink/E6526F", label: "Apache Flink", pos: "b", w: 72, h: 72, constraint: "on" }
+    FPROC["Parse JSON\nNormalize fields\nBuild features"]
+    KFEAT@{ img: "https://cdn.simpleicons.org/apachekafka/231F20", label: "Kafka\nnetwork-traffic-features", pos: "b", w: 72, h: 72, constraint: "on" }
+
+    SIM -->|generate benign + attack traffic| PROD
+    PROD -->|send raw events| KRAW
+    KRAW -->|stream records| FLINK
+    FLINK --> FPROC
+    FPROC -->|push feature payload| KFEAT
+  end
+
+  subgraph SERV["Serving & Continuous Learning namespace"]
+    direction TB
+    WORKER@{ img: "https://cdn.simpleicons.org/python/3776AB", label: "Async Inference Worker", pos: "b", w: 72, h: 72, constraint: "on" }
+    WDESC["Read feature topic\nCall model API concurrently"]
+    API@{ img: "https://cdn.simpleicons.org/fastapi/009688", label: "FastAPI Inference API", pos: "b", w: 72, h: 72, constraint: "on" }
+    MODEL@{ img: "https://cdn.simpleicons.org/tensorflow/FF6F00", label: "CNN-LSTM Model", pos: "b", w: 72, h: 72, constraint: "on" }
+    KPRED@{ img: "https://cdn.simpleicons.org/apachekafka/231F20", label: "Kafka\nnetwork-traffic-predictions", pos: "b", w: 72, h: 72, constraint: "on" }
+    DECISION@{ img: "https://cdn.simpleicons.org/python/3776AB", label: "Prediction Consumer", pos: "b", w: 72, h: 72, constraint: "on" }
+    DDESC["Decision Engine\nThreshold + severity + routing"]
+    RETRAIN@{ img: "https://cdn.simpleicons.org/python/3776AB", label: "Continuous Learning", pos: "b", w: 72, h: 72, constraint: "on" }
+    PIPE@{ img: "https://cdn.simpleicons.org/tensorflow/FF6F00", label: "Retrain Pipeline", pos: "b", w: 72, h: 72, constraint: "on" }
+    STORE["Model Store\nactive + candidate"]
+    MLFLOW@{ img: "https://cdn.simpleicons.org/mlflow/0194E2", label: "MLflow", pos: "b", w: 72, h: 72, constraint: "on" }
+
+    KFEAT -->|consume features| WORKER
+    WORKER --> WDESC
+    WDESC -->|HTTP /predict| API
+    MODEL -->|loaded by API| API
+    API -->|prediction result| KPRED
+    KPRED -->|consume predictions| DECISION
+    DECISION --> DDESC
+    DDESC -->|training-ready labels| RETRAIN
+    RETRAIN -->|trigger| PIPE
+    PIPE -->|save candidate| STORE
+    PIPE -->|track runs| MLFLOW
+    STORE -->|reload active model| API
+  end
+
+  subgraph DATA["Storage & Visualization namespace"]
+    direction LR
+    MONGO@{ img: "https://cdn.simpleicons.org/mongodb/47A248", label: "MongoDB", pos: "b", w: 72, h: 72, constraint: "on" }
+    MDESC["predictions\n+ detected_attacks"]
+    DASH@{ img: "https://cdn.simpleicons.org/nodedotjs/5FA04E", label: "Realtime Dashboard", pos: "b", w: 72, h: 72, constraint: "on" }
+    SOCKET@{ img: "https://cdn.simpleicons.org/socketdotio/010101", label: "Socket.IO", pos: "b", w: 64, h: 64, constraint: "on" }
+    REVIEW["Admin Review\nconfirm / false positive"]
+
+    MONGO --> MDESC
+    DASH --> SOCKET
+  end
+
+  BINANCE --> ING
+  DECISION -->|store results| MONGO
+  DECISION -->|push realtime alert| DASH
+  MONGO -->|show attacks| DASH
+  MONGO -->|labeled samples| REVIEW
+  REVIEW -->|human labels| RETRAIN
+
+  classDef text fill:#1f1f1f,stroke:#d9d9d9,color:#f5f5f5,stroke-width:1.5px;
+  classDef blue fill:#121212,stroke:#4dabf7,color:#f5f5f5,stroke-width:1.5px;
+  classDef green fill:#121212,stroke:#51cf66,color:#f5f5f5,stroke-width:1.5px;
+  classDef red fill:#121212,stroke:#ff6b6b,color:#f5f5f5,stroke-width:1.5px;
+
+  class PROD,FPROC,WDESC,DDESC,STORE,MDESC,REVIEW text;
+  class ING blue;
+  class SERV green;
+  class DATA red;
