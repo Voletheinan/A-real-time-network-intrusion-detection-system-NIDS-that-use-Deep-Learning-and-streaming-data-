@@ -23,6 +23,37 @@ kafka:
 ingestion:
   mode: fixed
 
+sensor:
+  log_path: /var/log/nids/access.sensor.json
+  read_from_start: false
+  poll_interval_seconds: 0.25
+  flow_window_seconds: 2.0
+  idle_flush_seconds: 2.0
+  ignore_paths:
+    - /health
+    - /favicon.ico
+  default_unknown_asn: 0
+  asn_mappings:
+    - cidr: 10.10.0.0/24
+      asn: 64512
+      label: lab-external
+    - cidr: 192.168.1.0/24
+      asn: 64513
+      label: lab-protected
+    - cidr: 127.0.0.0/8
+      asn: 64514
+      label: localhost
+
+protected_assets:
+  - asset_id: protected-web
+    name: Protected Web via Gateway
+    scope_type: host
+    cidr: 192.168.1.10/32
+    service_type: web
+    enabled: true
+    priority: 100
+    display_url: http://127.0.0.1:8088
+
 flink:
   inference_topology: external_worker
   inference_mode: api
@@ -64,6 +95,8 @@ mongodb:
   database: nids
   attacks_collection: detected_attacks
   predictions_collection: predictions
+  protected_assets_collection: protected_assets
+  security_incidents_collection: security_incidents
 
 elasticsearch:
   hosts:
@@ -84,8 +117,8 @@ feature_store:
 training:
   enable_retrain: true
   retrain_interval_minutes: 30
-  min_attack_samples: 1
-  require_ground_truth_for_retrain: false
+  min_attack_samples: 200
+  require_ground_truth_for_retrain: true
   validation_split: 0.2
   random_seed: 42
   epochs: 8
@@ -96,9 +129,9 @@ labeling:
   attack_bytes_in_threshold: 100000
   attack_packets_in_threshold: 1000
   attack_entropy_low_threshold: 2.0
-  require_human_confirmation_for_attacks: false
+  require_human_confirmation_for_attacks: true
   enable_auto_signature_labeling: true
-  auto_signature_min_confidence: 0.75
+  auto_signature_min_confidence: 0.8
   min_training_label_confidence: 0.75
   min_training_attack_label_confidence: 0.75
   min_training_benign_label_confidence: 0.55

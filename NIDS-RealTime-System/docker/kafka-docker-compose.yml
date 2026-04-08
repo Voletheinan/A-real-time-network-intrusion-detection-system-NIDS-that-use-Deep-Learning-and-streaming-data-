@@ -44,6 +44,9 @@ services:
       KAFKA_DELETE_TOPIC_ENABLE: 'true'
       KAFKA_LOG_RETENTION_HOURS: 168
       KAFKA_LOG_RETENTION_BYTES: 1073741824
+      NIDS_ENABLE_RETRAIN: "false"
+      NIDS_RETRAIN_INTERVAL_MINUTES: "10"
+      NIDS_MIN_ATTACK_SAMPLES: "50"
     volumes:
       - kafka-data:/var/lib/kafka/data
     networks:
@@ -79,8 +82,7 @@ services:
       PORT: 3000
       NODE_ENV: production
       NIDS_MONGODB_URI: mongodb://admin:password@mongodb:27017/nids?authSource=admin
-      NIDS_ATTACKS_COLLECTION: detected_attacks
-      NIDS_PREDICTIONS_COLLECTION: predictions
+      NIDS_MONGODB_DATABASE: nids
     ports:
       - "3000:3000"
     volumes:
@@ -92,6 +94,120 @@ services:
       interval: 20s
       timeout: 10s
       retries: 10
+
+  # Protected web target inside the lab-only subnet
+  protected-web:
+    image: nginx:1.27-alpine
+    container_name: nids-protected-web
+    volumes:
+      - ../lab/protected-web/index.html:/usr/share/nginx/html/index.html:ro
+    expose:
+      - "80"
+    networks:
+      protected-net:
+        ipv4_address: 192.168.1.10
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Gateway fronting the protected lab subnet
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: nids-gateway
+    depends_on:
+      protected-web:
+        condition: service_healthy
+    ports:
+      - "8088:80"
+    volumes:
+      - ../lab/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+      - gateway-sensor-logs:/var/log/nids
+    networks:
+      external-net:
+        ipv4_address: 10.10.0.2
+      protected-net:
+        ipv4_address: 192.168.1.2
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 3 sensor that converts real gateway traffic into raw Kafka flow events
+  sensor:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-sensor
+    command: python -m lab.sensor.service --config /app/configs/system_config.yaml
+    environment:
+      NIDS_KAFKA_BOOTSTRAP: kafka:29092
+      NIDS_SENSOR_LOG_PATH: /var/log/nids/access.sensor.json
+    depends_on:
+      kafka:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+      - gateway-sensor-logs:/var/log/nids:ro
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/log/nids/access.sensor.json || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 2 web console for creating controlled lab attacks
+  attack-console:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-attack-console
+    command: python -m uvicorn lab.attack_console.app:app --host 0.0.0.0 --port 3001
+    environment:
+      ATTACKER_BASE_URL: http://attacker:8010
+    depends_on:
+      attacker:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3001/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Phase 2 worker that generates real HTTP traffic through the gateway
+  attacker:
+    image: nids-app:local
+    build:
+      context: ..
+      dockerfile: Dockerfile.app
+    container_name: nids-attacker
+    command: python -m uvicorn lab.attacker_service.app:app --host 0.0.0.0 --port 8010
+    depends_on:
+      gateway:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+    networks:
+      - nids-network
+      - external-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8010/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   # Redis for online feature store
   redis:
@@ -221,7 +337,7 @@ services:
     volumes:
       - ..:/app
       - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
-      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
       - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
     networks:
       - nids-network
@@ -328,7 +444,7 @@ services:
     volumes:
       - ..:/app
       - ../../Data/models/cnn_lstm_luflow.keras:/bootstrap/seed_model.keras:ro
-      - ../../processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
+      - ../../Data/processed_data/standard_scaler.joblib:/bootstrap/seed_scaler.joblib:ro
       - ../../Data/models/model_metadata.json:/bootstrap/seed_metadata.json:ro
     networks:
       - nids-network
@@ -419,8 +535,21 @@ volumes:
   mongodb-data:
   elasticsearch-data:
   mlflow-data:
+  gateway-sensor-logs:
 
 networks:
   nids-network:
     driver: bridge
     name: nids-network
+  external-net:
+    driver: bridge
+    name: nids-external-net
+    ipam:
+      config:
+        - subnet: 10.10.0.0/24
+  protected-net:
+    driver: bridge
+    name: nids-protected-net
+    ipam:
+      config:
+        - subnet: 192.168.1.0/24

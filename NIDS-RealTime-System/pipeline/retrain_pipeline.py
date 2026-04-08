@@ -23,7 +23,6 @@ logging.basicConfig(
 logger = logging.getLogger("pipeline.retrain")
 
 APPROVED_LABEL_STATUSES = {"confirmed_human", "ground_truth"}
-AUTO_ACCEPTED_LABEL_STATUSES = {"auto_accepted", "auto_signature"}
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
@@ -71,21 +70,13 @@ def _select_training_label(
             max(label_confidence, 1.0),
         )
 
-    if not require_ground_truth:
-        if (
-            label_status in AUTO_ACCEPTED_LABEL_STATUSES
-            or label_source in {"model_inference", "auto_signature"}
-        ):
-            if doc_label == 0 or label_confidence >= min_auto_confidence:
-                normalized_status = (
-                    label_status if label_status in AUTO_ACCEPTED_LABEL_STATUSES else "auto_accepted"
-                )
-                return (
-                    doc_label,
-                    label_source or "model_inference",
-                    normalized_status,
-                    label_confidence,
-                )
+    if (
+        not require_ground_truth
+        and doc_label == 1
+        and label_source == "auto_signature"
+        and label_confidence >= min_auto_confidence
+    ):
+        return (doc_label, label_source, "auto_signature", label_confidence)
 
     return None
 
@@ -108,7 +99,7 @@ def _label_priority(label_status: str) -> int:
         return 3
     if label_status == "confirmed_human":
         return 2
-    if label_status in AUTO_ACCEPTED_LABEL_STATUSES:
+    if label_status == "auto_signature":
         return 1
     return 0
 

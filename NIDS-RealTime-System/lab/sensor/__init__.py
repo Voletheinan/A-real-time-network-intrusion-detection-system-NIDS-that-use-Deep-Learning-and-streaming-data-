@@ -1,0 +1,1 @@
+"""Lab gateway sensor service."""
