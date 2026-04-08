@@ -82,8 +82,16 @@ def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
         model["seed_metadata_path"] = os.getenv("NIDS_MODEL_SEED_METADATA_PATH")
 
     decision_engine = config.setdefault("decision_engine", {})
+    if os.getenv("NIDS_LOW_SEVERITY_THRESHOLD"):
+        decision_engine["low_severity_threshold"] = float(os.getenv("NIDS_LOW_SEVERITY_THRESHOLD", "0.55"))
     if os.getenv("NIDS_ATTACK_THRESHOLD"):
         decision_engine["attack_threshold"] = float(os.getenv("NIDS_ATTACK_THRESHOLD", "0.75"))
+    if os.getenv("NIDS_HIGH_SEVERITY_THRESHOLD"):
+        decision_engine["high_severity_threshold"] = float(os.getenv("NIDS_HIGH_SEVERITY_THRESHOLD", "0.9"))
+    if os.getenv("NIDS_CRITICAL_SEVERITY_THRESHOLD"):
+        decision_engine["critical_severity_threshold"] = float(os.getenv("NIDS_CRITICAL_SEVERITY_THRESHOLD", "0.95"))
+    if os.getenv("NIDS_CRITICAL_AUTO_ACTION"):
+        decision_engine["critical_auto_action"] = os.getenv("NIDS_CRITICAL_AUTO_ACTION")
 
     training = config.setdefault("training", {})
     if os.getenv("NIDS_ENABLE_RETRAIN") is not None:

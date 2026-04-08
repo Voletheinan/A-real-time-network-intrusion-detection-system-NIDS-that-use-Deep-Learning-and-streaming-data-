@@ -600,6 +600,247 @@ body {
     font-weight: 500;
 }
 
+/* === Incident Review Table === */
+.policy-tier-card {
+    height: 100%;
+    padding: 16px 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(139, 148, 158, 0.18);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.policy-tier-card--low {
+    border-color: rgba(88, 166, 255, 0.22);
+    background: linear-gradient(180deg, rgba(22, 47, 83, 0.18), rgba(22, 27, 34, 0.98));
+}
+
+.policy-tier-card--medium {
+    border-color: rgba(210, 153, 34, 0.24);
+    background: linear-gradient(180deg, rgba(83, 58, 13, 0.18), rgba(22, 27, 34, 0.98));
+}
+
+.policy-tier-card--high {
+    border-color: rgba(248, 81, 73, 0.24);
+    background: linear-gradient(180deg, rgba(74, 20, 26, 0.18), rgba(22, 27, 34, 0.98));
+}
+
+.policy-tier-card--critical {
+    border-color: rgba(248, 81, 73, 0.38);
+    background:
+        linear-gradient(180deg, rgba(127, 29, 29, 0.35), rgba(22, 27, 34, 0.98)),
+        radial-gradient(circle at top right, rgba(248, 81, 73, 0.15), transparent 45%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.policy-tier-label {
+    color: var(--text-primary);
+    font-size: 0.94rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.policy-tier-range {
+    margin-top: 6px;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.policy-tier-copy {
+    margin-top: 10px;
+    color: var(--text-primary);
+    font-size: 0.86rem;
+    line-height: 1.55;
+}
+
+.incident-summary-row > td {
+    vertical-align: top;
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+}
+
+.incident-detail-row > td {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.incident-endpoint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.incident-endpoint-label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(88, 166, 255, 0.08);
+    border: 1px solid rgba(88, 166, 255, 0.18);
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.incident-endpoint-value {
+    color: var(--text-primary);
+    font-size: 0.92rem;
+}
+
+.incident-route-arrow {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-secondary);
+    margin: 8px 0 8px 2px;
+}
+
+.incident-mini-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    line-height: 1.2;
+}
+
+.incident-asset-link {
+    display: inline-block;
+    margin-top: 8px;
+    color: var(--accent-blue);
+    font-size: 0.8rem;
+    word-break: break-all;
+    text-decoration: none;
+}
+
+.incident-asset-link:hover {
+    color: #8cc6ff;
+    text-decoration: underline;
+}
+
+.incident-score-value {
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.incident-score-bar {
+    height: 8px;
+}
+
+.incident-detail-panel {
+    margin-bottom: 1rem;
+    padding: 16px 18px;
+    border: 1px solid rgba(88, 166, 255, 0.14);
+    border-radius: 16px;
+    background:
+        linear-gradient(180deg, rgba(88, 166, 255, 0.06), rgba(13, 17, 23, 0.28)),
+        linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+}
+
+.incident-detail-panel--high {
+    border-color: rgba(248, 81, 73, 0.24);
+    background:
+        linear-gradient(180deg, rgba(74, 20, 26, 0.22), rgba(13, 17, 23, 0.3)),
+        linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+}
+
+.incident-detail-panel--critical {
+    border-color: rgba(248, 81, 73, 0.42);
+    background:
+        linear-gradient(180deg, rgba(127, 29, 29, 0.32), rgba(13, 17, 23, 0.3)),
+        linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.incident-detail-panel--medium {
+    border-color: rgba(210, 153, 34, 0.24);
+    background:
+        linear-gradient(180deg, rgba(83, 58, 13, 0.18), rgba(13, 17, 23, 0.28)),
+        linear-gradient(180deg, rgba(22, 27, 34, 0.98), rgba(13, 17, 23, 0.98));
+}
+
+.incident-detail-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.incident-detail-toolbar-title {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.incident-detail-toolbar-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.incident-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.incident-detail-card {
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(139, 148, 158, 0.16);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.incident-detail-card-title {
+    margin-bottom: 12px;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.incident-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+}
+
+.incident-metric-item {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+.incident-metric-label {
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.incident-metric-value {
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    line-height: 1.35;
+    word-break: break-word;
+}
+
 /* Confidence bar */
 .confidence-bar {
     height: 6px;
@@ -876,6 +1117,11 @@ body {
 
     .suspect-grid,
     .feature-pills {
+        grid-template-columns: 1fr;
+    }
+
+    .incident-detail-grid,
+    .incident-metric-grid {
         grid-template-columns: 1fr;
     }
 }

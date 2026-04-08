@@ -20,6 +20,13 @@ const PREDICTIONS_COLLECTION = 'predictions';
 const ATTACKS_COLLECTION = 'detected_attacks';
 const MANUAL_ACTIONS_COLLECTION = 'manual_actions';
 const PROTECTED_ASSETS_COLLECTION = 'protected_assets';
+const DECISION_POLICY = {
+    lowSeverityThreshold: Number(process.env.NIDS_LOW_SEVERITY_THRESHOLD || 0.55),
+    attackThreshold: Number(process.env.NIDS_ATTACK_THRESHOLD || 0.75),
+    highSeverityThreshold: Number(process.env.NIDS_HIGH_SEVERITY_THRESHOLD || 0.9),
+    criticalSeverityThreshold: Number(process.env.NIDS_CRITICAL_SEVERITY_THRESHOLD || 0.95),
+    criticalAutoAction: String(process.env.NIDS_CRITICAL_AUTO_ACTION || 'block_source').trim().toLowerCase() || 'block_source'
+};
 
 let mongoReady = false;
 
@@ -43,10 +50,332 @@ function getCollection(name) {
     return mongoose.connection.db.collection(name);
 }
 
+function hasValue(value) {
+    return value !== undefined && value !== null && value !== '';
+}
+
+function pickFirstValue(...values) {
+    for (const value of values) {
+        if (hasValue(value)) {
+            return value;
+        }
+    }
+    return null;
+}
+
+function getFeatureValue(features, key) {
+    if (!features || typeof features !== 'object') {
+        return undefined;
+    }
+    return features[key];
+}
+
+function deriveSeverityFromScore(score) {
+    const numericScore = Number(score);
+    if (!Number.isFinite(numericScore)) {
+        return 'normal';
+    }
+    if (numericScore >= DECISION_POLICY.criticalSeverityThreshold) {
+        return 'critical';
+    }
+    if (numericScore >= DECISION_POLICY.highSeverityThreshold) {
+        return 'high';
+    }
+    if (numericScore >= DECISION_POLICY.attackThreshold) {
+        return 'medium';
+    }
+    if (numericScore >= DECISION_POLICY.lowSeverityThreshold) {
+        return 'low';
+    }
+    return 'normal';
+}
+
+function deriveIncidentPolicy(incident) {
+    const score = Number(incident?.attack_score);
+    const severity = String(incident?.severity || deriveSeverityFromScore(score)).toLowerCase();
+    const actionHistory = Array.isArray(incident?.action_history) ? incident.action_history : [];
+    const automatedHistory = actionHistory.find((entry) => entry?.automation === true) || null;
+    const autoActionType = pickFirstValue(
+        incident?.auto_action_type,
+        automatedHistory?.action_type,
+        severity === 'critical' ? DECISION_POLICY.criticalAutoAction : null
+    );
+    const autoExecuted = Boolean(
+        incident?.auto_executed === true ||
+        incident?.auto_action_applied_by === 'system-policy' ||
+        automatedHistory
+    );
+    const notificationRequired = Boolean(
+        incident?.notification_required !== undefined
+            ? incident.notification_required
+            : ['high', 'critical'].includes(severity)
+    );
+    const notificationStatus = pickFirstValue(
+        incident?.notification_status,
+        notificationRequired
+            ? (['reviewed', 'ignored'].includes(String(incident?.status || '').toLowerCase()) ? 'acknowledged' : 'pending')
+            : 'not_required'
+    );
+
+    let responseMode = incident?.response_mode;
+    let dashboardVisibility = incident?.dashboard_visibility;
+    let recommendedAction = incident?.recommended_action;
+    let policySummary = incident?.policy_summary;
+
+    if (!responseMode) {
+        if (severity === 'critical') {
+            responseMode = 'automatic_mitigation';
+            dashboardVisibility = dashboardVisibility || 'critical';
+            recommendedAction = recommendedAction || autoActionType;
+            policySummary = policySummary || `Critical severity requires automatic ${autoActionType}.`;
+        } else if (severity === 'high') {
+            responseMode = 'admin_notification';
+            dashboardVisibility = dashboardVisibility || 'elevated';
+            recommendedAction = recommendedAction || 'notify_admin';
+            policySummary = policySummary || 'High severity requires administrator attention.';
+        } else if (severity === 'medium') {
+            responseMode = 'dashboard_review';
+            dashboardVisibility = dashboardVisibility || 'incident_queue';
+            recommendedAction = recommendedAction || 'review_on_dashboard';
+            policySummary = policySummary || 'Medium severity is surfaced for analyst review.';
+        } else if (severity === 'low') {
+            responseMode = 'record_only';
+            dashboardVisibility = dashboardVisibility || 'record_only';
+            recommendedAction = recommendedAction || 'record_only';
+            policySummary = policySummary || 'Low severity is recorded only to reduce false positives.';
+        } else {
+            responseMode = 'baseline_monitoring';
+            dashboardVisibility = dashboardVisibility || 'baseline';
+            recommendedAction = recommendedAction || 'monitor';
+            policySummary = policySummary || 'Baseline traffic monitoring only.';
+        }
+    }
+
+    return {
+        severity,
+        response_mode: responseMode,
+        dashboard_visibility: dashboardVisibility,
+        notification_required: notificationRequired,
+        notification_status: notificationStatus,
+        auto_action_type: autoActionType,
+        auto_executed: autoExecuted,
+        recommended_action: recommendedAction,
+        policy_summary: policySummary,
+    };
+}
+
+function buildTelemetryLookup(documents = []) {
+    const lookup = new Map();
+
+    documents.forEach((document) => {
+        const flowId = String(document?.flow_id || '').trim();
+        const idempotencyKey = String(document?.idempotency_key || '').trim();
+
+        if (flowId && !lookup.has(`flow:${flowId}`)) {
+            lookup.set(`flow:${flowId}`, document);
+        }
+        if (idempotencyKey && !lookup.has(`key:${idempotencyKey}`)) {
+            lookup.set(`key:${idempotencyKey}`, document);
+        }
+    });
+
+    return lookup;
+}
+
+function findTelemetryForIncident(incident, lookups) {
+    const flowId = String(incident?.flow_id || '').trim();
+    const idempotencyKey = String(incident?.idempotency_key || '').trim();
+
+    const candidates = [];
+    if (flowId) {
+        candidates.push(`flow:${flowId}`);
+    }
+    if (idempotencyKey) {
+        candidates.push(`key:${idempotencyKey}`);
+    }
+
+    for (const candidate of candidates) {
+        if (lookups.attack.has(candidate)) {
+            return lookups.attack.get(candidate);
+        }
+        if (lookups.prediction.has(candidate)) {
+            return lookups.prediction.get(candidate);
+        }
+    }
+
+    return null;
+}
+
+function enrichIncidentRecord(incident, telemetry = null) {
+    const telemetryFields = { ...(telemetry || {}) };
+    delete telemetryFields.incident;
+    const telemetryFeatures = telemetryFields.features && typeof telemetryFields.features === 'object'
+        ? telemetryFields.features
+        : null;
+    const incidentFeatures = incident?.features && typeof incident.features === 'object'
+        ? incident.features
+        : null;
+    const features = incidentFeatures || telemetryFeatures;
+
+    const enriched = {
+        ...telemetryFields,
+        ...incident,
+        source_ip: pickFirstValue(
+            incident?.source_ip,
+            incident?.src_ip_origin,
+            telemetryFields.source_ip,
+            telemetryFields.src_ip_origin,
+            telemetryFields.src_ip
+        ),
+        target_ip: pickFirstValue(
+            incident?.target_ip,
+            incident?.dest_ip_origin,
+            telemetryFields.target_ip,
+            telemetryFields.dest_ip_origin,
+            telemetryFields.dest_ip
+        ),
+        src_ip_origin: pickFirstValue(incident?.src_ip_origin, telemetryFields.src_ip_origin),
+        dest_ip_origin: pickFirstValue(incident?.dest_ip_origin, telemetryFields.dest_ip_origin),
+        src_asn: pickFirstValue(incident?.src_asn, telemetryFields.src_asn),
+        dest_asn: pickFirstValue(incident?.dest_asn, telemetryFields.dest_asn),
+        protocol: pickFirstValue(incident?.protocol, telemetryFields.protocol, getFeatureValue(features, 'proto')),
+        src_port: pickFirstValue(incident?.src_port, telemetryFields.src_port, getFeatureValue(features, 'src_port')),
+        dest_port: pickFirstValue(incident?.dest_port, telemetryFields.dest_port, getFeatureValue(features, 'dest_port')),
+        avg_ipt: pickFirstValue(incident?.avg_ipt, telemetryFields.avg_ipt, getFeatureValue(features, 'avg_ipt')),
+        bytes_in: pickFirstValue(incident?.bytes_in, telemetryFields.bytes_in, getFeatureValue(features, 'bytes_in')),
+        bytes_out: pickFirstValue(incident?.bytes_out, telemetryFields.bytes_out, getFeatureValue(features, 'bytes_out')),
+        entropy: pickFirstValue(incident?.entropy, telemetryFields.entropy, getFeatureValue(features, 'entropy')),
+        total_entropy: pickFirstValue(
+            incident?.total_entropy,
+            telemetryFields.total_entropy,
+            getFeatureValue(features, 'total_entropy')
+        ),
+        num_pkts_in: pickFirstValue(
+            incident?.num_pkts_in,
+            telemetryFields.num_pkts_in,
+            getFeatureValue(features, 'num_pkts_in')
+        ),
+        num_pkts_out: pickFirstValue(
+            incident?.num_pkts_out,
+            telemetryFields.num_pkts_out,
+            getFeatureValue(features, 'num_pkts_out')
+        ),
+        duration: pickFirstValue(incident?.duration, telemetryFields.duration, getFeatureValue(features, 'duration')),
+        time_start: pickFirstValue(
+            incident?.time_start,
+            telemetryFields.time_start,
+            getFeatureValue(features, 'time_start')
+        ),
+        time_end: pickFirstValue(incident?.time_end, telemetryFields.time_end, getFeatureValue(features, 'time_end')),
+        packet_size: pickFirstValue(incident?.packet_size, telemetryFields.packet_size),
+        frequency: pickFirstValue(incident?.frequency, telemetryFields.frequency),
+        time_window: pickFirstValue(
+            incident?.time_window,
+            incident?.time_window_seconds,
+            telemetryFields.time_window,
+            telemetryFields.time_window_seconds
+        ),
+        time_window_seconds: pickFirstValue(
+            incident?.time_window_seconds,
+            incident?.time_window,
+            telemetryFields.time_window_seconds,
+            telemetryFields.time_window
+        ),
+        event_count: pickFirstValue(incident?.event_count, telemetryFields.event_count),
+        window_start_ms: pickFirstValue(incident?.window_start_ms, telemetryFields.window_start_ms),
+        window_end_ms: pickFirstValue(incident?.window_end_ms, telemetryFields.window_end_ms),
+        processed_at: pickFirstValue(incident?.processed_at, telemetryFields.processed_at),
+        e2e_latency_ms: pickFirstValue(incident?.e2e_latency_ms, telemetryFields.e2e_latency_ms),
+        decision_processing_time_ms: pickFirstValue(
+            incident?.decision_processing_time_ms,
+            telemetryFields.decision_processing_time_ms
+        ),
+        inference_latency_ms: pickFirstValue(incident?.inference_latency_ms, telemetryFields.inference_latency_ms),
+        label_source: pickFirstValue(incident?.label_source, telemetryFields.label_source),
+        label_status: pickFirstValue(incident?.label_status, telemetryFields.label_status),
+        label_confidence: pickFirstValue(incident?.label_confidence, telemetryFields.label_confidence),
+        ground_truth_label: pickFirstValue(incident?.ground_truth_label, telemetryFields.ground_truth_label),
+        ground_truth_label_name: pickFirstValue(
+            incident?.ground_truth_label_name,
+            telemetryFields.ground_truth_label_name
+        ),
+        is_attack: pickFirstValue(incident?.is_attack, telemetryFields.is_attack),
+        features: features || undefined,
+    };
+
+    return {
+        ...deriveIncidentPolicy(enriched),
+        ...enriched,
+    };
+}
+
+async function enrichIncidents(incidents = []) {
+    if (!Array.isArray(incidents) || incidents.length === 0) {
+        return [];
+    }
+
+    const attacks = getCollection(ATTACKS_COLLECTION);
+    const predictions = getCollection(PREDICTIONS_COLLECTION);
+    if (!attacks && !predictions) {
+        return incidents.map((incident) => enrichIncidentRecord(incident));
+    }
+
+    const flowIds = [...new Set(
+        incidents
+            .map((incident) => String(incident?.flow_id || '').trim())
+            .filter(Boolean)
+    )];
+    const idempotencyKeys = [...new Set(
+        incidents
+            .map((incident) => String(incident?.idempotency_key || '').trim())
+            .filter(Boolean)
+    )];
+    const query = [];
+
+    if (flowIds.length > 0) {
+        query.push({ flow_id: { $in: flowIds } });
+    }
+    if (idempotencyKeys.length > 0) {
+        query.push({ idempotency_key: { $in: idempotencyKeys } });
+    }
+
+    if (query.length === 0) {
+        return incidents.map((incident) => enrichIncidentRecord(incident));
+    }
+
+    const loadTelemetry = async (collection) => {
+        if (!collection) {
+            return [];
+        }
+
+        return collection
+            .find({ $or: query }, { projection: { _id: 0 } })
+            .sort({ processed_at: -1, event_time: -1 })
+            .toArray();
+    };
+
+    const [attackTelemetry, predictionTelemetry] = await Promise.all([
+        loadTelemetry(attacks),
+        loadTelemetry(predictions)
+    ]);
+
+    const lookups = {
+        attack: buildTelemetryLookup(attackTelemetry),
+        prediction: buildTelemetryLookup(predictionTelemetry)
+    };
+
+    return incidents.map((incident) => {
+        const telemetry = findTelemetryForIncident(incident, lookups);
+        return enrichIncidentRecord(incident, telemetry);
+    });
+}
+
 async function loadIncidentsFromDb(limit = 50, status = null) {
     const collection = getCollection(INCIDENTS_COLLECTION);
     if (!collection) {
-        return dashboardState.recentIncidents.slice(0, limit);
+        return dashboardState.recentIncidents
+            .slice(0, limit)
+            .map((incident) => enrichIncidentRecord(incident));
     }
 
     const query = {};
@@ -54,11 +383,13 @@ async function loadIncidentsFromDb(limit = 50, status = null) {
         query.status = status;
     }
 
-    return collection
+    const incidents = await collection
         .find(query, { projection: { _id: 0 } })
         .sort({ created_at: -1, event_time: -1 })
         .limit(limit)
         .toArray();
+
+    return enrichIncidents(incidents);
 }
 
 async function loadPredictionsFromDb(limit = 50) {
@@ -259,10 +590,13 @@ async function applyIncidentAction({ incidentId, actionType, reviewer, notes }) 
 
     const incidentUpdate = {
         status: mapping.status,
+        updated_at: nowIso,
         reviewed_at: nowIso,
         reviewed_by: manualAction.reviewer,
         last_action_type: mapping.responseAction,
-        last_action_notes: manualAction.notes
+        last_action_notes: manualAction.notes,
+        last_action_by: manualAction.reviewer,
+        notification_status: incident.notification_required ? 'acknowledged' : (incident.notification_status || 'not_required')
     };
 
     await incidents.updateOne(
@@ -448,19 +782,20 @@ function storeRecentPrediction(prediction, normalizedLabel) {
 }
 
 function storeRecentIncident(incident) {
+    const normalizedIncident = enrichIncidentRecord(incident);
     const incidentId = String(
-        incident.incident_id ||
-        incident.idempotency_key ||
+        normalizedIncident.incident_id ||
+        normalizedIncident.idempotency_key ||
         [
-            incident.flow_id || '',
-            incident.asset_id || '',
-            incident.event_time || '',
-            incident.status || ''
+            normalizedIncident.flow_id || '',
+            normalizedIncident.asset_id || '',
+            normalizedIncident.event_time || '',
+            normalizedIncident.status || ''
         ].join('|')
     );
 
     const entry = {
-        ...incident,
+        ...normalizedIncident,
         incident_id: incidentId,
         _received_at: Date.now()
     };
