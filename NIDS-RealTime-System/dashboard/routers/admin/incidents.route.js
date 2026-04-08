@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const controller = require('../../controllers/admin/suspected-attacks.controller');
+const controller = require('../../controllers/admin/incidents.controller');
 
 router.get('/', controller.index);
 

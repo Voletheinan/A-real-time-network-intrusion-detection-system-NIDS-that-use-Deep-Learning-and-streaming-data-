@@ -1,0 +1,80 @@
+extends ../../layouts/default.pug
+
+block main
+    .p-4
+        .d-flex.justify-content-between.align-items-center.mb-4
+            div
+                h3.fw-bold.mb-1.text-light Protected Assets
+                p.text-secondary.mb-0 Cau hinh pham vi duoc bao ve cho decision engine
+            button.btn.btn-outline-light.btn-sm#refresh-assets(type="button")
+                i.bi.bi-arrow-clockwise.me-1
+                | Lam moi
+
+        .row.g-4
+            .col-xl-4
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-header.bg-transparent.border-secondary
+                        h6.mb-0.text-light Them / Cap nhat Asset
+                        small.text-secondary Chinh sua scope duoc bao ve trong Mongo
+                    .card-body
+                        form#asset-form
+                            .mb-3
+                                label.form-label.text-secondary.small Asset ID
+                                input.form-control.form-control-dark#asset-id(name="asset_id" required placeholder="protected-web")
+                            .mb-3
+                                label.form-label.text-secondary.small Ten hien thi
+                                input.form-control.form-control-dark#asset-name(name="name" required placeholder="Protected Web via Gateway")
+                            .row.g-3.mb-3
+                                .col-md-6
+                                    label.form-label.text-secondary.small Scope Type
+                                    select.form-select.form-select-dark#asset-scope(name="scope_type")
+                                        option(value="host") host
+                                        option(value="subnet") subnet
+                                .col-md-6
+                                    label.form-label.text-secondary.small Priority
+                                    input.form-control.form-control-dark#asset-priority(name="priority" type="number" value="100")
+                            .mb-3
+                                label.form-label.text-secondary.small CIDR
+                                input.form-control.form-control-dark#asset-cidr(name="cidr" required placeholder="192.168.1.10/32")
+                            .mb-3
+                                label.form-label.text-secondary.small Service Type
+                                input.form-control.form-control-dark#asset-service(name="service_type" placeholder="web")
+                            .mb-3
+                                label.form-label.text-secondary.small Display URL
+                                input.form-control.form-control-dark#asset-display-url(name="display_url" placeholder="http://127.0.0.1:8088")
+                            .form-check.form-switch.mb-4
+                                input.form-check-input#asset-enabled(name="enabled" type="checkbox" checked)
+                                label.form-check-label.text-secondary(for="asset-enabled") Enabled
+                            .d-flex.gap-2
+                                button.btn.btn-primary.flex-grow-1(type="submit") Luu asset
+                                button.btn.btn-outline-secondary(type="button" id="asset-reset") Reset
+            .col-xl-8
+                .card.bg-dark.border.border-secondary
+                    .card-header.bg-transparent.border-secondary.d-flex.justify-content-between.align-items-center
+                        div
+                            h6.mb-0.text-light Danh sach Protected Assets
+                            small.text-secondary Asset runtime hien dang dung de match incident
+                        span.badge.bg-info#asset-count 0 assets
+                    .card-body.p-0
+                        .table-responsive
+                            table.table.table-dark.table-hover.mb-0
+                                thead
+                                    tr
+                                        th Asset
+                                        th Scope
+                                        th Service
+                                        th Priority
+                                        th Status
+                                        th Updated
+                                        th Action
+                                tbody#protected-assets-table
+                                    tr.text-center.text-secondary
+                                        td(colspan="7") Dang tai protected assets...
+
+        .card.bg-dark.border.border-secondary.mt-4
+            .card-header.bg-transparent.border-secondary
+                h6.mb-0.text-light Ket qua
+            .card-body
+                #asset-feedback.alert.alert-secondary.mb-0 Chua co thay doi nao.
+
+    script(src="/admin/js/protected-assets.js")

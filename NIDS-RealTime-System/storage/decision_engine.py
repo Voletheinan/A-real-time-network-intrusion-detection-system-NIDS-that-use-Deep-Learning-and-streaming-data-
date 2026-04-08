@@ -40,6 +40,61 @@ class DecisionEngine:
         self.store_normal_predictions = store_normal_predictions
         self.alert_callback = alert_callback
 
+    def _match_protected_asset(self, event: Dict[str, Any]) -> Dict[str, Any] | None:
+        if self.mongo is None:
+            return None
+
+        target_ip = event.get("dest_ip_origin") or event.get("dest_ip")
+        return self.mongo.resolve_protected_asset(str(target_ip) if target_ip is not None else None)
+
+    def _build_incident(
+        self,
+        *,
+        decision: Dict[str, Any],
+        event: Dict[str, Any],
+        asset: Dict[str, Any],
+        now_iso: str,
+    ) -> Dict[str, Any]:
+        source_ip = event.get("src_ip_origin") or event.get("src_ip")
+        target_ip = event.get("dest_ip_origin") or event.get("dest_ip")
+        incident_id = hashlib.sha256(
+            json.dumps(
+                {
+                    "flow_id": decision.get("flow_id"),
+                    "asset_id": asset.get("asset_id"),
+                    "event_time": decision.get("event_time"),
+                    "idempotency_key": decision.get("idempotency_key"),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        return {
+            "incident_id": incident_id,
+            "idempotency_key": decision.get("idempotency_key"),
+            "flow_id": decision.get("flow_id"),
+            "event_time": decision.get("event_time"),
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "status": "open",
+            "source_ip": str(source_ip) if source_ip is not None else None,
+            "target_ip": str(target_ip) if target_ip is not None else None,
+            "src_ip_origin": event.get("src_ip_origin"),
+            "dest_ip_origin": event.get("dest_ip_origin"),
+            "src_asn": event.get("src_asn"),
+            "dest_asn": event.get("dest_asn"),
+            "asset_id": asset.get("asset_id"),
+            "asset_name": asset.get("name"),
+            "asset_scope_type": asset.get("scope_type"),
+            "asset_cidr": asset.get("cidr"),
+            "asset_service_type": asset.get("service_type"),
+            "asset_priority": asset.get("priority"),
+            "asset_display_url": asset.get("display_url"),
+            "severity": decision.get("severity"),
+            "attack_score": decision.get("attack_score"),
+            "predicted_label": decision.get("predicted_label"),
+        }
+
     def process(self, event: Dict[str, Any], prediction: Dict[str, Any]) -> Dict[str, Any]:
         started_at = time.perf_counter()
         features = event.get("features", event)
@@ -85,6 +140,12 @@ class DecisionEngine:
             "event_time": event.get("event_time", now_iso),
             "processed_at": now_iso,
             "idempotency_key": idempotency_key,
+            "src_ip": event.get("src_ip"),
+            "dest_ip": event.get("dest_ip"),
+            "src_ip_origin": event.get("src_ip_origin"),
+            "dest_ip_origin": event.get("dest_ip_origin"),
+            "src_asn": event.get("src_asn"),
+            "dest_asn": event.get("dest_asn"),
             "attack_score": score,
             "predicted_label": prediction.get("predicted_label", "unknown"),
             "is_attack": attack,
@@ -99,6 +160,9 @@ class DecisionEngine:
             "e2e_latency_ms": e2e_latency_ms,
             "features": features,
         }
+        matched_asset = self._match_protected_asset(event)
+        if matched_asset is not None:
+            decision["target_asset"] = matched_asset
 
         decision["decision_processing_time_ms"] = max((time.perf_counter() - started_at) * 1000.0, 0.0)
 
@@ -118,6 +182,15 @@ class DecisionEngine:
                 self.elastic.write_event(decision)
 
         if attack:
+            if matched_asset is not None and self.mongo is not None:
+                incident = self._build_incident(
+                    decision=decision,
+                    event=event,
+                    asset=matched_asset,
+                    now_iso=now_iso,
+                )
+                self.mongo.write_incident(incident)
+                decision["incident"] = incident
             if self.mongo is not None:
                 self.mongo.write_attack(decision)
             if self.lake is not None:

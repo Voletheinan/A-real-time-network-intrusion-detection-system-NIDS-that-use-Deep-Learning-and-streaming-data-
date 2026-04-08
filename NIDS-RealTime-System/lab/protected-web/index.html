@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NIDS Protected Web</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f6ef;
+      --panel: #fffdf5;
+      --ink: #1f2a24;
+      --accent: #0f766e;
+      --muted: #5f6b63;
+      --border: #dfe7d9;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      background: linear-gradient(135deg, #edf7f2, var(--bg));
+      color: var(--ink);
+    }
+
+    main {
+      max-width: 760px;
+      margin: 64px auto;
+      padding: 0 20px;
+    }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px;
+      box-shadow: 0 18px 60px rgba(15, 118, 110, 0.08);
+    }
+
+    .eyebrow {
+      display: inline-block;
+      margin-bottom: 10px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(15, 118, 110, 0.12);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: 34px;
+      line-height: 1.1;
+    }
+
+    p {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.6;
+    }
+
+    ul {
+      margin: 20px 0 0;
+      padding-left: 18px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    code {
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: #e8f4ef;
+      color: #0b5f59;
+      font-family: Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <span class="eyebrow">Protected Asset</span>
+      <h1>NIDS Protected Web</h1>
+      <p>
+        This site is the Phase 1 protected target that sits behind the lab gateway.
+        All external access should go through the gateway endpoint instead of directly
+        to the service container.
+      </p>
+      <ul>
+        <li>Protected host IP inside the lab subnet: <code>192.168.1.10</code></li>
+        <li>Gateway IP inside the lab subnet: <code>192.168.1.2</code></li>
+        <li>Published lab entrypoint from host: <code>http://localhost:8088</code></li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

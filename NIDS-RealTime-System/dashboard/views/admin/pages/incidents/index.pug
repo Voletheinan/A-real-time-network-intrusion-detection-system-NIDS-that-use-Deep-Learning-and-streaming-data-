@@ -1,0 +1,82 @@
+extends ../../layouts/default.pug
+
+block main
+    .p-4
+        .d-flex.justify-content-between.align-items-center.mb-4
+            div
+                h3.fw-bold.mb-1.text-light Security Incidents
+                p.text-secondary.mb-0 Quan ly incident va thao tac thu cong cho asset protected
+            .d-flex.align-items-center.gap-2
+                span.badge.bg-danger#incident-open-count 0 open
+                button.btn.btn-outline-light.btn-sm#refresh-incidents(type="button")
+                    i.bi.bi-arrow-clockwise.me-1
+                    | Lam moi
+
+        .row.g-3.mb-4
+            .col-lg-3.col-md-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Tong incidents
+                        h3.text-light.mb-0#incident-total 0
+            .col-lg-3.col-md-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Open
+                        h3.text-danger.mb-0#incident-open 0
+            .col-lg-3.col-md-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Blocked
+                        h3.text-warning.mb-0#incident-blocked 0
+            .col-lg-3.col-md-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Reviewed / Ignored
+                        h3.text-info.mb-0#incident-reviewed 0
+
+        .card.bg-dark.border.border-secondary.mb-4
+            .card-header.bg-transparent.border-secondary
+                .row.g-3.align-items-end
+                    .col-md-4
+                        label.form-label.text-secondary.small.mb-1 Trang thai
+                        select.form-select.form-select-dark#filter-status
+                            option(value="") Tat ca
+                            option(value="open") Open
+                            option(value="reviewed") Reviewed
+                            option(value="blocked") Blocked
+                            option(value="ignored") Ignored
+                    .col-md-4
+                        label.form-label.text-secondary.small.mb-1 Muc do
+                        select.form-select.form-select-dark#filter-severity
+                            option(value="") Tat ca
+                            option(value="high") High
+                            option(value="medium") Medium
+                            option(value="normal") Normal
+                    .col-md-4
+                        label.form-label.text-secondary.small.mb-1 Tim theo IP / asset
+                        input.form-control.form-control-dark#filter-query(type="text" placeholder="protected-web, 10.10.0.3, 192.168.1.10")
+            .card-body.p-0
+                .table-responsive
+                    table.table.table-dark.table-hover.mb-0
+                        thead
+                            tr
+                                th Timestamp
+                                th Asset
+                                th Source / Target
+                                th Severity
+                                th Score
+                                th Status
+                                th Action
+                        tbody#incidents-admin-table
+                            tr.text-center.text-secondary
+                                td(colspan="7") Dang tai incidents...
+
+        .card.bg-dark.border.border-secondary
+            .card-header.bg-transparent.border-secondary
+                h6.mb-0.text-light Lich su thao tac
+                small.text-secondary Ket qua xu ly moi nhat cua admin
+            .card-body
+                #action-feedback.alert.alert-secondary.mb-0 Chua co thao tac nao trong phien nay.
+
+    script(src="/socket.io/socket.io.js")
+    script(src="/admin/js/incidents.js")

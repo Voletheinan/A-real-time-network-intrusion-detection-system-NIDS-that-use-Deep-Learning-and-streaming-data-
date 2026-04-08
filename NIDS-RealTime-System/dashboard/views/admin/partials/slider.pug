@@ -1,5 +1,4 @@
 aside.sidebar.d-flex.flex-column
-    //- Logo Section
     .sidebar-brand.p-4.border-bottom.border-secondary
         a.d-flex.align-items-center.gap-3.text-decoration-none(href=`${prefixAdmin}/dashboard`)
             .logo-icon
@@ -8,7 +7,6 @@ aside.sidebar.d-flex.flex-column
                 h6.mb-0.text-white.fw-semibold NIDS
                 small.text-secondary Security Monitor
 
-    //- Navigation
     nav.flex-grow-1.p-3
         ul.nav.flex-column.gap-1
             li.nav-item
@@ -17,35 +15,22 @@ aside.sidebar.d-flex.flex-column
                     class=(currentRoute === 'dashboard' ? 'active' : '')
                 )
                     i.bi.bi-speedometer2
-                    span Tổng quan
+                    span Tong quan
             li.nav-item
                 a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
-                    href=`${prefixAdmin}/suspected-attacks`
-                    class=(currentRoute === 'suspected-attacks' ? 'active' : '')
+                    href=`${prefixAdmin}/incidents`
+                    class=(currentRoute === 'incidents' ? 'active' : '')
                 )
-                    i.bi.bi-exclamation-octagon
-                    span Nghi ngờ tấn công
+                    i.bi.bi-shield-exclamation
+                    span Security Incidents
             li.nav-item
                 a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
-                    href=`${prefixAdmin}/attack-simulation`
-                    class=(currentRoute === 'attack-simulation' ? 'active' : '')
+                    href=`${prefixAdmin}/protected-assets`
+                    class=(currentRoute === 'protected-assets' ? 'active' : '')
                 )
-                    i.bi.bi-lightning-charge
-                    span Giả lập tấn công
-            li.nav-item
-                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
-                    href=`${prefixAdmin}/dashboard`
-                )
-                    i.bi.bi-gear
-                    span Cấu hình Model
-            li.nav-item
-                a.nav-link.sidebar-link.d-flex.align-items-center.gap-3(
-                    href=`${prefixAdmin}/dashboard`
-                )
-                    i.bi.bi-file-earmark-text
-                    span Báo cáo
+                    i.bi.bi-diagram-3
+                    span Protected Assets
 
-    //- System Status Footer
     .p-3.border-top.border-secondary
         .d-flex.align-items-center.gap-2.px-3.py-2
             .status-dot.bg-success
