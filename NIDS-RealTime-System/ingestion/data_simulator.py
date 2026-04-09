@@ -26,6 +26,7 @@ FEATURE_COLUMNS = [
     "duration",
 ]
 
+# Define the label columns for the simulated network traffic data
 @dataclass
 class TrafficSimulator:
     malicious_ratio: float = 0.2

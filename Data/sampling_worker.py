@@ -92,12 +92,13 @@ def process_file_group(args):
         pd.concat(benign_parts, ignore_index=True)
         if benign_parts else pd.DataFrame()
     )
-
+    # Final trim to target sizes
     if len(attack_df) > target_attack:
         attack_df = attack_df.sample(n=target_attack, random_state=rng)
     if len(benign_df) > target_benign:
         benign_df = benign_df.sample(n=target_benign, random_state=rng)
 
+    # Return results and stats for this worker
     return {
         'attack_df': attack_df,
         'benign_df': benign_df,

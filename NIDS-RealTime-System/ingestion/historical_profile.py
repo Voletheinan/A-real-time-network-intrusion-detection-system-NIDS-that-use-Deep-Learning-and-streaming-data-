@@ -52,7 +52,7 @@ def _normalize_label(raw_label: Any, raw_label_name: Any = None) -> tuple[int, s
         return 0, "outlier"
     return 1, label_text
 
-
+# Determine appropriate divisor for time-based features to convert to seconds, based on magnitude
 def _timestamp_divisor(value: float) -> float:
     magnitude = abs(value)
     if magnitude >= 1e14:
@@ -61,7 +61,7 @@ def _timestamp_divisor(value: float) -> float:
         return 1_000.0
     return 1.0
 
-
+# Infer time divisor based on duration and time_end relative to current_time_start, with fallbacks
 def _infer_time_divisor(row: Dict[str, Any], current_time_start: float | None) -> float:
     duration = _as_optional_float(row.get("duration"))
     time_end = _as_optional_float(row.get("time_end"))
@@ -85,7 +85,7 @@ def _infer_time_divisor(row: Dict[str, Any], current_time_start: float | None) -
         return 1.0
     return _timestamp_divisor(current_time_start)
 
-
+# Resolve dataset paths with support for directories and glob patterns, filtering for supported file types
 def resolve_dataset_paths(dataset_paths: Sequence[str]) -> list[Path]:
     resolved: list[Path] = []
 

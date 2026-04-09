@@ -20,12 +20,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ingestion.producer")
 
-
 def build_partition_key(event: Dict[str, object]) -> str:
     """Stable key keeps same flow family on the same Kafka partition."""
     return f"{event.get('src_ip')}:{event.get('dest_ip')}:{event.get('dest_port')}"
 
-
+# Factory function to create a KafkaProducer with specified configuration
 def create_producer(
     bootstrap_servers: list[str],
     acks: str,

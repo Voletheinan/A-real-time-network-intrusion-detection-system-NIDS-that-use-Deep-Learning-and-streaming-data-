@@ -56,9 +56,9 @@ app.locals.assetVersion = process.env.NIDS_ASSET_VERSION || Date.now();
 app.use('/tinymce', express.static(path.join(__dirname, 'node_modules', 'tinymce')));
 // End TinyMCE
 
-// ==============================================================
+// ===============================================================
 // Socket.IO - Real-time Dashboard
-// ==============================================================
+// ===============================================================
 const dashboardState = {
     connected: 0,
     stats: {
@@ -91,6 +91,7 @@ function getPredictionLabel(prediction) {
     );
 }
 
+// Update stats based on normalized label
 function updateStatsFromPrediction(label) {
     dashboardState.stats.total++;
     if (label === 'benign') {
@@ -105,6 +106,7 @@ function updateStatsFromPrediction(label) {
     return label;
 }
 
+// Store recent predictions with deduplication based on idempotency key or composite of features
 function storeRecentPrediction(prediction, normalizedLabel) {
     const features = prediction.features && typeof prediction.features === 'object'
         ? prediction.features

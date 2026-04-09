@@ -40,6 +40,7 @@ class DecisionEngine:
         self.store_normal_predictions = store_normal_predictions
         self.alert_callback = alert_callback
 
+    # Process a single event and its prediction, determine attack status, enrich with metadata, and store results
     def process(self, event: Dict[str, Any], prediction: Dict[str, Any]) -> Dict[str, Any]:
         started_at = time.perf_counter()
         features = event.get("features", event)
@@ -130,6 +131,7 @@ class DecisionEngine:
 
         return decision
 
+    # Determine severity level based on attack score and configured thresholds
     def _severity(self, score: float) -> str:
         if score >= self.high_severity_threshold:
             return "high"
