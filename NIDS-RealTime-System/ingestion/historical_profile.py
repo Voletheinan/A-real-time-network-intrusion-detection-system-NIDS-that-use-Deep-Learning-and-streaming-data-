@@ -15,7 +15,7 @@ from ml.model.features import FEATURE_COLUMNS
 
 logger = logging.getLogger("ingestion.historical_profile")
 
-
+# Define supported file suffixes for dataset files
 SUPPORTED_SUFFIXES = {".csv", ".parquet"}
 RAW_LABEL_COLUMN = "label"
 LABEL_NAME_COLUMN = "label_name"

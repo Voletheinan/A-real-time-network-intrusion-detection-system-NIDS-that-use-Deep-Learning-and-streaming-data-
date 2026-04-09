@@ -7,7 +7,7 @@ from typing import Any, Dict
 import pandas as pd
 import redis
 
-
+# Simple feature store that supports both online (Redis) and offline (Parquet) storage of features
 class FeatureStore:
     def __init__(self, redis_url: str, ttl_seconds: int, offline_path: str):
         self.redis_client = redis.from_url(redis_url, decode_responses=True)

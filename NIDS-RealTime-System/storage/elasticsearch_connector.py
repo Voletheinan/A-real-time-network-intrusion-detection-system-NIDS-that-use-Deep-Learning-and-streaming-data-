@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 
 from elasticsearch import Elasticsearch
 
-
+# Simple Elasticsearch connector for writing documents to a specified index
 class ElasticsearchConnector:
     def __init__(self, hosts: List[str], index: str):
         self.client = Elasticsearch(hosts=hosts)

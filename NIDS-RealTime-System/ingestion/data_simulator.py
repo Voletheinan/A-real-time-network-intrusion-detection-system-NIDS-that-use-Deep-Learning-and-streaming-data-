@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, Generator, Optional
 
-
+# Define the feature columns for the simulated network traffic data
 FEATURE_COLUMNS = [
     "avg_ipt",
     "bytes_in",
@@ -25,7 +25,6 @@ FEATURE_COLUMNS = [
     "total_entropy",
     "duration",
 ]
-
 
 @dataclass
 class TrafficSimulator:
