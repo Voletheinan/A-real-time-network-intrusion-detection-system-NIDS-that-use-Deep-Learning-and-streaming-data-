@@ -711,3 +711,128 @@ Thì giá trị quan trọng nhất là:
 
 - `ATTACK_CONSOLE_TARGETS` target tới `http://172.20.10.2:8088/`
 
+## 19. De xuat moi de quan ly cau hinh
+
+Tai lieu nay dang mo ta theo cach "file nao sua gi". Cach do dung de hieu he thong,
+nhung khong phai cach van hanh tot nhat khi ban phai doi IP, doi hotspot, doi may.
+
+Neu tiep tuc lam thu cong, ban se gap dung 3 van de:
+
+- cung mot thong tin bi lap o `kafka-docker-compose.yml`, `system_config.yaml`, env service, va default trong code
+- rat de sua sot khi thay IP `core`, `edge`, `attacker`
+- rat kho nhin tong quan vi khong co "single source of truth"
+
+Tu bay gio nen doi sang mo hinh:
+
+1. Mot file inventory trung tam
+2. Mot file overlay sinh ra tu inventory
+3. Ba file compose sinh ra theo vai tro may
+4. Khong sua tay `system_config.yaml` cho deployment nua
+
+### 19.1 File nguon cau hinh duy nhat
+
+Dung file:
+
+- `NIDS-RealTime-System/deploy/multi_machine/inventory.example.yaml`
+
+Ban copy file nay thanh file rieng cua ban, vi du:
+
+- `NIDS-RealTime-System/deploy/multi_machine/inventory.hotspot.yaml`
+
+Trong file do, ban chi can doi:
+
+- IP may `core`
+- IP may `edge`
+- IP may `attacker`
+- subnet hotspot
+- cac port ben ngoai
+
+Day la file mo ta ca deployment, KHONG phai file rieng cho tung may.
+
+Nghia la:
+
+- ca 3 may dung cung mot noi dung inventory
+- khac nhau chi o cho may nao thi chay compose role do
+- core chay `compose.core.generated.yml`
+- edge chay `compose.edge.generated.yml`
+- attacker chay `compose.attacker.generated.yml`
+
+Trong `inventory.example.yaml`, cac section sau la tuy chon:
+
+- `protected_assets`
+- `attack_console_targets`
+
+Neu ban bo trong 2 section nay, script se tu sinh gia tri dung theo:
+
+- `machines.edge.ip`
+- `network.protected_host_cidr`
+- `ports.gateway`
+
+Do do, trong case thong thuong ban chi can doi:
+
+- IP may `core`
+- IP may `edge`
+- IP may `attacker`
+- subnet hotspot
+- cac port ben ngoai
+
+### 19.2 Script sinh cau hinh
+
+Repo da co them script:
+
+- `NIDS-RealTime-System/deploy/multi_machine/generate_configs.py`
+
+Lenh chay:
+
+```powershell
+python NIDS-RealTime-System/deploy/multi_machine/generate_configs.py --inventory NIDS-RealTime-System/deploy/multi_machine/inventory.hotspot.yaml
+```
+
+Script se sinh:
+
+- `NIDS-RealTime-System/deploy/multi_machine/generated/shared.overlay.yaml`
+- `NIDS-RealTime-System/docker/compose.core.generated.yml`
+- `NIDS-RealTime-System/docker/compose.edge.generated.yml`
+- `NIDS-RealTime-System/docker/compose.attacker.generated.yml`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/core-firewall.ps1`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/edge-firewall.ps1`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/attacker-firewall.ps1`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/summary.md`
+
+### 19.3 Vi sao cach nay gon hon
+
+- ban chi sua 1 file inventory
+- overlay se override nhung phan ma env truoc day khong cover du, nhu `sensor.asn_mappings` va `protected_assets.display_url`
+- compose theo vai tro may duoc sinh tu mot nguon, khong can sua tung service bang tay
+- khi doi hotspot, ban chay lai script la co bo config moi
+
+### 19.4 Overlay config moi
+
+He thong da ho tro env:
+
+- `NIDS_CONFIG_OVERLAY`
+
+Bien nay cho phep nap them 1 hoac nhieu file YAML overlay truoc khi ap env override.
+
+Dieu nay co nghia:
+
+- `system_config.yaml` tiep tuc giu vai tro base default commit trong repo
+- deployment-specific config dua vao `shared.overlay.yaml`
+- khong can sua tay file goc moi lan doi may
+
+### 19.5 Khuyen nghi van hanh
+
+Tu luc nay, de setup da may, thu tu dung nen la:
+
+1. sua `inventory.hotspot.yaml`
+2. chay `generate_configs.py`
+3. copy hoac commit file inventory do sang cac may con lai
+4. tren moi may, chay `generate_configs.py` tu cung mot inventory
+5. chay script firewall dung voi tung may
+6. chay `compose.*.generated.yml` theo vai tro may
+
+Khong nen:
+
+- sua truc tiep `kafka-docker-compose.yml` cho tung lan demo
+- sua truc tiep `system_config.yaml` cho deployment hotspot
+- hardcode lai `DEFAULT_ASSETS` trong code chi de doi IP
