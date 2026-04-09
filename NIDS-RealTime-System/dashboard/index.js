@@ -56,9 +56,9 @@ app.locals.assetVersion = process.env.NIDS_ASSET_VERSION || Date.now();
 app.use('/tinymce', express.static(path.join(__dirname, 'node_modules', 'tinymce')));
 // End TinyMCE
 
-// ============================================================
+// ==============================================================
 // Socket.IO - Real-time Dashboard
-// ============================================================
+// ==============================================================
 const dashboardState = {
     connected: 0,
     stats: {
@@ -178,9 +178,9 @@ io.on('connection', (socket) => {
 app.set('io', io);
 app.set('dashboardState', dashboardState);
 
-// ============================================================
+// ==============================================================
 // API Endpoints
-// ============================================================
+// ==============================================================
 
 // Receive predictions from AI Consumer
 app.post('/api/prediction', (req, res) => {
@@ -363,9 +363,9 @@ app.post('/api/attack-simulation', (req, res) => {
     res.json({ success: true, packets_injected: numPackets });
 });
 
-// ============================================================
+// ==============================================================
 // Routes
-// ============================================================
+// ==============================================================
 clientRoutes(app);
 adminRoutes(app);
 
