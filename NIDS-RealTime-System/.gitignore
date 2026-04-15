@@ -159,3 +159,10 @@ tensorboard_logs/
 *.pem
 *.key
 secrets/
+
+# Multi-machine generated deployment artifacts
+deploy/multi_machine/generated/*
+!deploy/multi_machine/generated/.gitkeep
+docker/compose.core.generated.yml
+docker/compose.edge.generated.yml
+docker/compose.attacker.generated.yml

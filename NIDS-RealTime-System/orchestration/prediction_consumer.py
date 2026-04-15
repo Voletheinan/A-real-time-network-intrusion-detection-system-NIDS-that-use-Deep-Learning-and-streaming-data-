@@ -116,6 +116,9 @@ class PredictionConsumer:
         self.engine = DecisionEngine(
             attack_threshold=float(decision_cfg.get("attack_threshold", model_cfg.get("attack_threshold", 0.75))),
             high_severity_threshold=float(decision_cfg.get("high_severity_threshold", model_cfg.get("high_severity_threshold", 0.9))),
+            low_severity_threshold=float(decision_cfg.get("low_severity_threshold", 0.55)),
+            critical_severity_threshold=float(decision_cfg.get("critical_severity_threshold", 0.95)),
+            critical_auto_action=str(decision_cfg.get("critical_auto_action", "block_source")),
             mongo=mongo,
             elastic=elastic,
             lake=lake,
@@ -188,10 +191,11 @@ class PredictionConsumer:
     def _alert_callback(self, decision: Dict[str, Any]) -> None:
         """Callback when attack is detected."""
         logger.warning(
-            "🚨 ATTACK DETECTED | flow_id=%s | score=%.4f | severity=%s",
+            "🚨 ADMIN ESCALATION | flow_id=%s | score=%.4f | severity=%s | auto_action=%s",
             decision.get("flow_id"),
             decision.get("attack_score", 0.0),
             decision.get("severity", "unknown"),
+            decision.get("auto_action_type"),
         )
 
     def _prepare_features_for_engine(self, raw_features: Dict[str, Any]) -> Dict[str, float]:
@@ -241,6 +245,17 @@ class PredictionConsumer:
             "destination_ip": str(dest_ip_raw) if dest_ip_raw is not None else None,
             "protocol": str(protocol_raw) if protocol_raw is not None else None,
             "target_asset": decision.get("target_asset"),
+<<<<<<< HEAD
+=======
+            "response_mode": decision.get("response_mode"),
+            "dashboard_visibility": decision.get("dashboard_visibility"),
+            "notification_required": decision.get("notification_required"),
+            "notification_status": decision.get("notification_status"),
+            "auto_action_type": decision.get("auto_action_type"),
+            "auto_executed": decision.get("auto_executed"),
+            "recommended_action": decision.get("recommended_action"),
+            "policy_summary": decision.get("policy_summary"),
+>>>>>>> main
             "features": features,
         }
 

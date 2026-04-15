@@ -30,6 +30,46 @@ def _parse_bool_env(value: str | None, default: bool) -> bool:
     return default
 
 
+def _deep_merge_dicts(base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]:
+    merged = dict(base)
+    for key, value in overlay.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge_dicts(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _apply_file_overlays(config: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Merge one or more YAML overlays before env overrides.
+
+    Set NIDS_CONFIG_OVERLAY to a comma-separated list of YAML files when a
+    deployment needs to override nested sections such as sensor ASN mappings or
+    protected asset URLs without editing system_config.yaml directly.
+    """
+    raw_overlays = os.getenv("NIDS_CONFIG_OVERLAY", "").strip()
+    if not raw_overlays:
+        return config
+
+    merged = dict(config)
+    for entry in raw_overlays.split(","):
+        overlay_path = Path(entry.strip())
+        if not overlay_path:
+            continue
+
+        with overlay_path.open("r", encoding="utf-8") as f:
+            overlay = yaml.safe_load(f) or {}
+
+        if not isinstance(overlay, dict):
+            raise ValueError(f"Overlay config must be a mapping: {overlay_path}")
+
+        merged = _deep_merge_dicts(merged, overlay)
+
+    return merged
+
+
 def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
     """
     Override selected config values from environment variables.
@@ -82,8 +122,16 @@ def _apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
         model["seed_metadata_path"] = os.getenv("NIDS_MODEL_SEED_METADATA_PATH")
 
     decision_engine = config.setdefault("decision_engine", {})
+    if os.getenv("NIDS_LOW_SEVERITY_THRESHOLD"):
+        decision_engine["low_severity_threshold"] = float(os.getenv("NIDS_LOW_SEVERITY_THRESHOLD", "0.55"))
     if os.getenv("NIDS_ATTACK_THRESHOLD"):
         decision_engine["attack_threshold"] = float(os.getenv("NIDS_ATTACK_THRESHOLD", "0.75"))
+    if os.getenv("NIDS_HIGH_SEVERITY_THRESHOLD"):
+        decision_engine["high_severity_threshold"] = float(os.getenv("NIDS_HIGH_SEVERITY_THRESHOLD", "0.9"))
+    if os.getenv("NIDS_CRITICAL_SEVERITY_THRESHOLD"):
+        decision_engine["critical_severity_threshold"] = float(os.getenv("NIDS_CRITICAL_SEVERITY_THRESHOLD", "0.95"))
+    if os.getenv("NIDS_CRITICAL_AUTO_ACTION"):
+        decision_engine["critical_auto_action"] = os.getenv("NIDS_CRITICAL_AUTO_ACTION")
 
     training = config.setdefault("training", {})
     if os.getenv("NIDS_ENABLE_RETRAIN") is not None:
@@ -101,4 +149,4 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
     with path.open("r", encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
 
-    return AppConfig(raw=_apply_env_overrides(config))
+    return AppConfig(raw=_apply_env_overrides(_apply_file_overlays(config)))

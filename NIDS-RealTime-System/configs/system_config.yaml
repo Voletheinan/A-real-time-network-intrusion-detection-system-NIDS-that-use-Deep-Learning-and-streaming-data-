@@ -81,8 +81,11 @@ inference_api:
   health_endpoint: /health
 
 decision_engine:
+  low_severity_threshold: 0.55
   attack_threshold: 0.75
   high_severity_threshold: 0.9
+  critical_severity_threshold: 0.95
+  critical_auto_action: block_source
 
 storage:
   enable_mongo: true
