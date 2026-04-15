@@ -13,26 +13,63 @@ block main
                     | Lam moi
 
         .row.g-3.mb-4
-            .col-lg-3.col-md-6
+            .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
                         small.text-secondary Tong incidents
                         h3.text-light.mb-0#incident-total 0
-            .col-lg-3.col-md-6
+            .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
-                        small.text-secondary Open
+                        small.text-secondary Open Review
                         h3.text-danger.mb-0#incident-open 0
-            .col-lg-3.col-md-6
+            .col-xl-2.col-md-4.col-sm-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Notify Admin
+                        h3.text-warning.mb-0#incident-notify 0
+            .col-xl-2.col-md-4.col-sm-6
+                .card.bg-dark.border.border-secondary.h-100
+                    .card-body
+                        small.text-secondary Auto Mitigated
+                        h3.text-danger.mb-0#incident-auto 0
+            .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
                         small.text-secondary Blocked
                         h3.text-warning.mb-0#incident-blocked 0
-            .col-lg-3.col-md-6
+            .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
                         small.text-secondary Reviewed / Ignored
                         h3.text-info.mb-0#incident-reviewed 0
+
+        .card.bg-dark.border.border-secondary.mb-4
+            .card-header.bg-transparent.border-secondary
+                h6.mb-0.text-light Hybrid Response Policy
+                small.text-secondary AI danh gia theo attack score, nhung chi critical moi auto can thiep
+            .card-body
+                .row.g-3
+                    .col-lg-3.col-md-6
+                        .policy-tier-card.policy-tier-card--low
+                            .policy-tier-label Low
+                            .policy-tier-range Score 0.55 - 0.74
+                            .policy-tier-copy Chi ghi nhan trong telemetry, khong tao incident de tranh false positive.
+                    .col-lg-3.col-md-6
+                        .policy-tier-card.policy-tier-card--medium
+                            .policy-tier-label Medium
+                            .policy-tier-range Score 0.75 - 0.89
+                            .policy-tier-copy Day len dashboard incidents de analyst review thu cong.
+                    .col-lg-3.col-md-6
+                        .policy-tier-card.policy-tier-card--high
+                            .policy-tier-label High
+                            .policy-tier-range Score 0.90 - 0.94
+                            .policy-tier-copy Danh dau escalated, can quan tri vien xu ly uu tien.
+                    .col-lg-3.col-md-6
+                        .policy-tier-card.policy-tier-card--critical
+                            .policy-tier-label Critical
+                            .policy-tier-range Score >= 0.95
+                            .policy-tier-copy Tu dong mitigation theo policy va van giu kha nang review sau do.
 
         .card.bg-dark.border.border-secondary.mb-4
             .card-header.bg-transparent.border-secondary
@@ -49,12 +86,14 @@ block main
                         label.form-label.text-secondary.small.mb-1 Muc do
                         select.form-select.form-select-dark#filter-severity
                             option(value="") Tat ca
+                            option(value="critical") Critical
                             option(value="high") High
                             option(value="medium") Medium
+                            option(value="low") Low
                             option(value="normal") Normal
                     .col-md-4
-                        label.form-label.text-secondary.small.mb-1 Tim theo IP / asset
-                        input.form-control.form-control-dark#filter-query(type="text" placeholder="protected-web, 10.10.0.3, 192.168.1.10")
+                        label.form-label.text-secondary.small.mb-1 Tim theo IP / asset / flow
+                        input.form-control.form-control-dark#filter-query(type="text" placeholder="protected-web, 10.10.0.3, flow-id, HTTP, 443")
             .card-body.p-0
                 .table-responsive
                     table.table.table-dark.table-hover.mb-0

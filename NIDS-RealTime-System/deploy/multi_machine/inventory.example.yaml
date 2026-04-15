@@ -1,0 +1,56 @@
+deployment:
+  name: hotspot-demo
+
+machines:
+  core:
+    ip: 172.20.10.13
+  edge:
+    ip: 172.20.10.2
+  attacker:
+    ip: 172.20.10.14
+
+network:
+  hotspot_cidr: 172.20.10.0/28
+  protected_cidr: 192.168.1.0/24
+  protected_host_cidr: 192.168.1.10/32
+
+ports:
+  kafka_external: 9092
+  dashboard: 3000
+  inference_api: 8000
+  gateway: 8088
+  attack_console: 3001
+  kafka_ui: 8080
+  flink_ui: 8081
+  mlflow: 5000
+
+options:
+  include_traffic_producer: false
+  include_continuous_learning: false
+
+# Optional: usually leave these sections out.
+# The generator will build sane defaults from:
+# - machines.edge.ip
+# - network.protected_host_cidr
+# - ports.gateway
+#
+# Only uncomment and customize them when you need a non-standard target,
+# multiple protected assets, or a different attack target list.
+#
+# protected_assets:
+#   - asset_id: protected-web
+#     name: Protected Web via Gateway
+#     scope_type: host
+#     cidr: 192.168.1.10/32
+#     service_type: web
+#     enabled: true
+#     priority: 100
+#     display_url: http://172.20.10.2:8088
+#
+# attack_console_targets:
+#   - asset_id: protected-web
+#     name: Protected Web via Gateway
+#     attack_type: http_flood
+#     target_url: http://172.20.10.2:8088/
+#     target_ip: 172.20.10.2
+#     target_port: 8088
