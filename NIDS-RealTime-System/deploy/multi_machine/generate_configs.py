@@ -12,6 +12,25 @@ import yaml
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BASE_COMPOSE_PATH = ROOT_DIR / "docker" / "kafka-docker-compose.yml"
 GENERATED_DIR = ROOT_DIR / "deploy" / "multi_machine" / "generated"
+DEFAULT_NETWORK = {
+    "hotspot_cidr": "172.20.10.0/28",
+    "protected_cidr": "192.168.1.0/24",
+    "protected_host_cidr": "192.168.1.10/32",
+}
+DEFAULT_PORTS = {
+    "kafka_external": 9092,
+    "dashboard": 3000,
+    "inference_api": 8000,
+    "gateway": 8088,
+    "attack_console": 3001,
+    "kafka_ui": 8080,
+    "flink_ui": 8081,
+    "mlflow": 5000,
+}
+DEFAULT_OPTIONS = {
+    "include_traffic_producer": False,
+    "include_continuous_learning": False,
+}
 GENERATED_COMPOSE_PATHS = {
     "core": ROOT_DIR / "docker" / "compose.core.generated.yml",
     "edge": ROOT_DIR / "docker" / "compose.edge.generated.yml",
@@ -63,12 +82,38 @@ CONFIG_CONSUMER_SERVICES = {
 }
 
 
+def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+    merged = deepcopy(base)
+    for key, value in overlay.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = _deep_merge(current, value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
     if not isinstance(data, dict):
         raise ValueError(f"Expected mapping in {path}")
     return data
+
+
+def _normalize_inventory(payload: dict[str, Any]) -> dict[str, Any]:
+    defaults = {
+        "deployment": {"name": "hotspot-demo"},
+        "machines": {
+            "core": {},
+            "edge": {},
+            "attacker": {},
+        },
+        "network": DEFAULT_NETWORK,
+        "ports": DEFAULT_PORTS,
+        "options": DEFAULT_OPTIONS,
+    }
+    return _deep_merge(defaults, payload)
 
 
 def _dump_yaml(path: Path, payload: dict[str, Any]) -> None:
@@ -103,8 +148,19 @@ def _prune_dependencies(services: dict[str, Any]) -> None:
                 service.pop("depends_on", None)
 
 
+def _machine_ip(inventory: dict[str, Any], role: str) -> str | None:
+    machine = inventory.get("machines", {}).get(role, {})
+    if not isinstance(machine, dict):
+        return None
+    raw_ip = machine.get("ip")
+    if raw_ip is None:
+        return None
+    value = str(raw_ip).strip()
+    return value or None
+
+
 def _default_protected_assets(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    edge_ip = inventory["machines"]["edge"]["ip"]
+    edge_ip = _machine_ip(inventory, "edge") or "127.0.0.1"
     gateway_port = int(inventory["ports"]["gateway"])
     protected_host_cidr = inventory["network"]["protected_host_cidr"]
     return [
@@ -122,7 +178,9 @@ def _default_protected_assets(inventory: dict[str, Any]) -> list[dict[str, Any]]
 
 
 def _default_attack_targets(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    edge_ip = inventory["machines"]["edge"]["ip"]
+    edge_ip = _machine_ip(inventory, "edge")
+    if edge_ip is None:
+        raise ValueError("machines.edge.ip is required when attack_console_targets are not provided")
     gateway_port = int(inventory["ports"]["gateway"])
     return [
         {
@@ -163,6 +221,25 @@ def _build_overlay(inventory: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _validate_inventory(inventory: dict[str, Any], roles: list[str]) -> None:
+    missing: list[str] = []
+    core_ip = _machine_ip(inventory, "core")
+    attack_targets = inventory.get("attack_console_targets")
+
+    if "core" in roles and core_ip is None:
+        missing.append("machines.core.ip")
+
+    if "edge" in roles and core_ip is None:
+        missing.append("machines.core.ip")
+
+    if "attacker" in roles and attack_targets is None and _machine_ip(inventory, "edge") is None:
+        missing.append("machines.edge.ip or attack_console_targets")
+
+    if missing:
+        formatted = ", ".join(dict.fromkeys(missing))
+        raise ValueError(f"Inventory is missing required fields for roles {', '.join(roles)}: {formatted}")
+
+
 def _compose_for_role(base: dict[str, Any], role: str, inventory: dict[str, Any]) -> dict[str, Any]:
     compose = deepcopy(base)
     requested_services = set(ROLE_SERVICES[role])
@@ -179,11 +256,12 @@ def _compose_for_role(base: dict[str, Any], role: str, inventory: dict[str, Any]
     }
 
     services = compose["services"]
-    core_ip = inventory["machines"]["core"]["ip"]
-    gateway_port = int(inventory["ports"]["gateway"])
+    core_ip = _machine_ip(inventory, "core")
     kafka_external_port = int(inventory["ports"]["kafka_external"])
 
     if "kafka" in services:
+        if core_ip is None:
+            raise ValueError("machines.core.ip is required to generate the core compose file")
         kafka_env = _ensure_mapping(services["kafka"], "environment")
         kafka_env["KAFKA_ADVERTISED_LISTENERS"] = (
             f"PLAINTEXT://kafka:29092,PLAINTEXT_HOST://{core_ip}:{kafka_external_port}"
@@ -197,6 +275,8 @@ def _compose_for_role(base: dict[str, Any], role: str, inventory: dict[str, Any]
         env["NIDS_CONFIG_OVERLAY"] = OVERLAY_IN_CONTAINER
 
     if "sensor" in services:
+        if core_ip is None:
+            raise ValueError("machines.core.ip is required to point the edge sensor at Kafka")
         sensor_env = _ensure_mapping(services["sensor"], "environment")
         sensor_env["NIDS_KAFKA_BOOTSTRAP"] = f"{core_ip}:{kafka_external_port}"
 
@@ -260,48 +340,82 @@ def _write_text(path: Path, content: str) -> None:
         f.write(content)
 
 
-def _summary_markdown(inventory: dict[str, Any]) -> str:
-    machines = inventory["machines"]
+def _summary_markdown(inventory: dict[str, Any], roles: list[str]) -> str:
     ports = inventory["ports"]
     deployment_name = inventory["deployment"]["name"]
+    core_ip = _machine_ip(inventory, "core") or "not set"
+    edge_ip = _machine_ip(inventory, "edge") or "not set"
+    attacker_ip = _machine_ip(inventory, "attacker") or "not set"
+    generated_files = [f"- Shared overlay: `{OVERLAY_OUTPUT_PATH.relative_to(ROOT_DIR)}`"]
+    launch_commands = []
+    access_urls = []
+
+    if "core" in roles:
+        generated_files.extend(
+            [
+                "- Core compose: `docker/compose.core.generated.yml`",
+                "- Firewall script: `deploy/multi_machine/generated/core-firewall.ps1`",
+            ]
+        )
+        access_urls.extend(
+            [
+                f"- Dashboard: `http://{core_ip}:{ports['dashboard']}`",
+                f"- Inference API: `http://{core_ip}:{ports['inference_api']}`",
+                f"- Kafka UI: `http://{core_ip}:{ports['kafka_ui']}`",
+                f"- Flink UI: `http://{core_ip}:{ports['flink_ui']}`",
+                f"- MLflow: `http://{core_ip}:{ports['mlflow']}`",
+            ]
+        )
+        launch_commands.append("docker compose -f compose.core.generated.yml up --build -d")
+
+    if "edge" in roles:
+        generated_files.extend(
+            [
+                "- Edge compose: `docker/compose.edge.generated.yml`",
+                "- Firewall script: `deploy/multi_machine/generated/edge-firewall.ps1`",
+            ]
+        )
+        access_urls.append(f"- Gateway: `http://{edge_ip}:{ports['gateway']}`")
+        launch_commands.append("docker compose -f compose.edge.generated.yml up --build -d")
+
+    if "attacker" in roles:
+        generated_files.extend(
+            [
+                "- Attacker compose: `docker/compose.attacker.generated.yml`",
+                "- Firewall script: `deploy/multi_machine/generated/attacker-firewall.ps1`",
+            ]
+        )
+        access_urls.append(f"- Attack Console: `http://{attacker_ip}:{ports['attack_console']}`")
+        launch_commands.append("docker compose -f compose.attacker.generated.yml up --build -d")
+
     return "\n".join(
         [
             f"# Multi-machine generated config for `{deployment_name}`",
             "",
+            f"## Roles",
+            "",
+            f"- Selected roles: `{', '.join(roles)}`",
+            "",
             "## Machines",
             "",
-            f"- Core: `{machines['core']['ip']}`",
-            f"- Edge: `{machines['edge']['ip']}`",
-            f"- Attacker: `{machines['attacker']['ip']}`",
+            f"- Core: `{core_ip}`",
+            f"- Edge: `{edge_ip}`",
+            f"- Attacker: `{attacker_ip}`",
             "",
             "## Generated files",
             "",
-            f"- Shared overlay: `{OVERLAY_OUTPUT_PATH.relative_to(ROOT_DIR)}`",
-            "- Core compose: `docker/compose.core.generated.yml`",
-            "- Edge compose: `docker/compose.edge.generated.yml`",
-            "- Attacker compose: `docker/compose.attacker.generated.yml`",
-            "- Firewall script: `deploy/multi_machine/generated/core-firewall.ps1`",
-            "- Firewall script: `deploy/multi_machine/generated/edge-firewall.ps1`",
-            "- Firewall script: `deploy/multi_machine/generated/attacker-firewall.ps1`",
+            *generated_files,
             "",
             "## Access URLs",
             "",
-            f"- Dashboard: `http://{machines['core']['ip']}:{ports['dashboard']}`",
-            f"- Inference API: `http://{machines['core']['ip']}:{ports['inference_api']}`",
-            f"- Kafka UI: `http://{machines['core']['ip']}:{ports['kafka_ui']}`",
-            f"- Flink UI: `http://{machines['core']['ip']}:{ports['flink_ui']}`",
-            f"- MLflow: `http://{machines['core']['ip']}:{ports['mlflow']}`",
-            f"- Gateway: `http://{machines['edge']['ip']}:{ports['gateway']}`",
-            f"- Attack Console: `http://{machines['attacker']['ip']}:{ports['attack_console']}`",
+            *access_urls,
             "",
             "## Launch commands",
             "",
             "Run on each machine from `NIDS-RealTime-System/docker`:",
             "",
             "```powershell",
-            "docker compose -f compose.core.generated.yml up --build -d",
-            "docker compose -f compose.edge.generated.yml up --build -d",
-            "docker compose -f compose.attacker.generated.yml up --build -d",
+            *launch_commands,
             "```",
             "",
             "Only run the compose file that matches that machine's role.",
@@ -310,19 +424,22 @@ def _summary_markdown(inventory: dict[str, Any]) -> str:
     )
 
 
-def generate(inventory_path: Path) -> None:
-    inventory = _load_yaml(inventory_path)
+def generate(inventory_path: Path, roles: list[str] | None = None) -> None:
+    selected_roles = roles or list(GENERATED_COMPOSE_PATHS.keys())
+    inventory = _normalize_inventory(_load_yaml(inventory_path))
+    _validate_inventory(inventory, selected_roles)
     base_compose = _load_yaml(BASE_COMPOSE_PATH)
 
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     _dump_yaml(OVERLAY_OUTPUT_PATH, _build_overlay(inventory))
 
-    for role, output_path in GENERATED_COMPOSE_PATHS.items():
+    for role in selected_roles:
+        output_path = GENERATED_COMPOSE_PATHS[role]
         compose_payload = _compose_for_role(base_compose, role, inventory)
         _dump_yaml(output_path, compose_payload)
         _write_text(GENERATED_DIR / f"{role}-firewall.ps1", _firewall_script(role, inventory))
 
-    _write_text(SUMMARY_OUTPUT_PATH, _summary_markdown(inventory))
+    _write_text(SUMMARY_OUTPUT_PATH, _summary_markdown(inventory, selected_roles))
 
 
 def main() -> None:
@@ -333,8 +450,15 @@ def main() -> None:
         default=Path(__file__).with_name("inventory.example.yaml"),
         help="Path to the central inventory YAML.",
     )
+    parser.add_argument(
+        "--role",
+        dest="roles",
+        action="append",
+        choices=sorted(GENERATED_COMPOSE_PATHS.keys()),
+        help="Generate only the selected role. Repeat the flag to generate multiple roles.",
+    )
     args = parser.parse_args()
-    generate(args.inventory.resolve())
+    generate(args.inventory.resolve(), roles=args.roles)
 
 
 if __name__ == "__main__":

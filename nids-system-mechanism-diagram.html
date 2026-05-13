@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NIDS Multi-Machine Mechanism | Cyberpunk Horizontal Edition</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap');
+
+    :root {
+      /* Bảng màu Cyberpunk / Dark Mode */
+      --bg-page: #0a0a0f;
+      --bg-panel: #12121a;
+      --text-main: #e0e6ed;
+      --text-muted: #8b949e;
+      --border-color: #2a2d3e;
+      
+      /* Màu Neon chức năng */
+      --color-attacker: #ff003c;
+      --color-attacker-bg: rgba(255, 0, 60, 0.1);
+      --color-edge: #00f0ff;
+      --color-edge-bg: rgba(0, 240, 255, 0.1);
+      --color-core: #7000ff;
+      --color-core-bg: rgba(112, 0, 255, 0.15);
+      --color-dashboard: #fcee0a;
+      --color-dashboard-bg: rgba(252, 238, 10, 0.1);
+      
+      /* Style elements */
+      --shadow-panel: 0 0 20px rgba(0, 0, 0, 0.5);
+      --radius-lg: 16px;
+      --radius-md: 8px;
+      
+      /* Fonts */
+      --font-family: 'Rajdhani', -apple-system, sans-serif;
+      --font-mono: 'Fira Code', monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--font-family);
+      color: var(--text-main);
+      background-color: var(--bg-page);
+      line-height: 1.6;
+      background-image: 
+        linear-gradient(rgba(10, 10, 15, 0.9), rgba(10, 10, 15, 0.9)),
+        repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0, 240, 255, 0.03) 2px, rgba(0, 240, 255, 0.03) 4px);
+    }
+
+    .container {
+      max-width: 1500px;
+      margin: 0 auto;
+      padding: 40px 20px;
+    }
+
+    /* Header */
+    .header {
+      text-align: center;
+      margin-bottom: 30px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 6px 16px;
+      background-color: var(--color-core-bg);
+      color: #b87aff;
+      border: 1px solid var(--color-core);
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      margin-bottom: 15px;
+      box-shadow: 0 0 10px var(--color-core-bg);
+    }
+
+    h1 {
+      font-size: 38px;
+      font-weight: 700;
+      margin: 0 0 10px 0;
+      color: #ffffff;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      text-shadow: 0 0 15px rgba(255, 255, 255, 0.3);
+    }
+
+    .header p {
+      font-size: 18px;
+      color: var(--text-muted);
+      max-width: 800px;
+      margin: 0 auto 20px;
+    }
+
+    .info-chips {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .chip {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      padding: 6px 12px;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: 500;
+      font-family: var(--font-mono);
+    }
+    
+    .chip code { color: var(--color-dashboard); }
+
+    /* Section styling */
+    .section {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 25px;
+      box-shadow: var(--shadow-panel);
+      margin-bottom: 25px;
+      position: relative;
+    }
+
+    .section::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0;
+      width: 100px; height: 2px;
+      background: linear-gradient(90deg, var(--color-edge), transparent);
+    }
+
+    .section-title {
+      font-size: 24px;
+      font-weight: 700;
+      margin: 0 0 8px 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #fff;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    
+    .section-title::before {
+      content: '';
+      display: inline-block;
+      width: 6px;
+      height: 20px;
+      background-color: var(--color-edge);
+      box-shadow: 0 0 10px var(--color-edge);
+    }
+
+    .section-subtitle {
+      color: var(--text-muted);
+      margin: 0 0 20px 0;
+      font-size: 16px;
+    }
+
+    /* Diagram */
+    .diagram-container {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .diagram-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-width: 1200px;
+    }
+
+    /* Grid Layouts */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+
+    /* Cards */
+    .card {
+      background: rgba(20, 20, 30, 0.6);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      transition: all 0.3s ease;
+      backdrop-filter: blur(5px);
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      background: rgba(30, 30, 45, 0.8);
+    }
+
+    .card h3 {
+      font-size: 18px;
+      font-weight: 700;
+      margin: 0 0 8px 0;
+      color: #fff;
+      text-transform: uppercase;
+    }
+
+    .card p {
+      font-size: 15px;
+      color: #a1aab5;
+      margin: 0;
+    }
+
+    .card-attacker { border-top: 2px solid var(--color-attacker); }
+    .card-edge { border-top: 2px solid var(--color-edge); }
+    .card-core { border-top: 2px solid var(--color-core); }
+    .card-dash { border-top: 2px solid var(--color-dashboard); }
+
+    /* Machine Cards */
+    .machine-card { border: 1px solid var(--border-color); position: relative; }
+    .machine-card::before {
+      content: ''; position: absolute; inset: 0;
+      background: linear-gradient(to bottom, rgba(18,18,26,0.2), rgba(18,18,26,0.9));
+      z-index: 0;
+    }
+    .machine-card > * { position: relative; z-index: 1; }
+    .machine-card small { font-family: var(--font-mono); font-weight: 700; font-size: 12px; }
+    .machine-card h3 { font-size: 22px; }
+    .machine-card ul { margin: 10px 0 0 0; padding-left: 20px; font-size: 14px; font-family: var(--font-mono); color: #e0e6ed; }
+
+    /* Demo blocks */
+    .demo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .demo-card {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .demo-card::after {
+      content: '';
+      position: absolute;
+      inset: auto -40px -40px auto;
+      width: 120px;
+      height: 120px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255,255,255,0.08), transparent 65%);
+      pointer-events: none;
+    }
+
+    .demo-card p + p {
+      margin-top: 10px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .demo-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border: 1px solid var(--border-color);
+      border-radius: 999px;
+      font-size: 12px;
+      color: #d7deea;
+      background: rgba(255, 255, 255, 0.03);
+      font-family: var(--font-mono);
+    }
+
+    .command-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .command-stack {
+      display: grid;
+      gap: 16px;
+    }
+
+    .terminal-block {
+      margin-top: 12px;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-color);
+      background: #0b0f17;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02);
+      overflow-x: auto;
+    }
+
+    .terminal-block code {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: #d6fbff;
+      white-space: pre;
+      display: block;
+    }
+
+    .checklist {
+      display: grid;
+      gap: 14px;
+    }
+
+    .check-item {
+      padding: 14px 16px;
+      border-left: 2px solid var(--color-dashboard);
+      background: rgba(252, 238, 10, 0.06);
+      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    }
+
+    .check-item strong {
+      display: block;
+      margin-bottom: 6px;
+      color: #fff;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .check-item span {
+      display: block;
+      color: #c1c8d3;
+      font-size: 14px;
+    }
+
+    @media (max-width: 1100px) {
+      .demo-grid,
+      .command-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 992px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="eyebrow">AI-Powered NIDS Portal</div>
+      <h1>Sơ Đồ Luồng Dữ Liệu NIDS (Horizontal)</h1>
+      <p>Tổng hợp luồng xử lý từ khi mô phỏng tấn công đến hiển thị cảnh báo thời gian thực.</p>
+      
+      <div class="info-chips">
+        <div class="chip"><strong>Core Node:</strong> Laptop A (AI Pipeline)</div>
+        <div class="chip"><strong>IP Core:</strong> <code>10.164.125.17</code></div>
+        <div class="chip"><strong>Dashboard:</strong> port <code>3000</code></div>
+      </div>
+    </header>
+
+    <section class="section">
+      <h2 class="section-title">Kiến trúc Tổng thể Multi-Machine</h2>
+      <p class="section-subtitle">Mô hình dàn ngang giúp theo dõi luồng sự kiện (Event Pipeline) dễ dàng hơn.</p>
+      
+      <div class="diagram-container">
+        <svg class="diagram-svg" viewBox="0 0 1400 550" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <filter id="neonRed" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#ff003c" flood-opacity="0.6"/>
+            </filter>
+            <filter id="neonCyan" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#00f0ff" flood-opacity="0.5"/>
+            </filter>
+            <filter id="neonPurple" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#7000ff" flood-opacity="0.6"/>
+            </filter>
+            <filter id="neonYellow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#fcee0a" flood-opacity="0.4"/>
+            </filter>
+            
+            <marker id="arrowRed" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#ff003c"/>
+            </marker>
+            <marker id="arrowCyan" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#00f0ff"/>
+            </marker>
+            <marker id="arrowPurple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#7000ff"/>
+            </marker>
+            <marker id="arrowYellow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#fcee0a"/>
+            </marker>
+          </defs>
+
+          <rect x="10" y="10" width="300" height="530" rx="6" fill="rgba(255,0,60,0.02)" stroke="#ff003c" stroke-width="1" stroke-dasharray="4 4"/>
+          <rect x="330" y="10" width="340" height="530" rx="6" fill="rgba(0,240,255,0.02)" stroke="#00f0ff" stroke-width="1" stroke-dasharray="4 4"/>
+          <rect x="690" y="10" width="700" height="530" rx="6" fill="rgba(112,0,255,0.02)" stroke="#7000ff" stroke-width="1" stroke-dasharray="4 4"/>
+
+          <text x="160" y="45" font-family="'Fira Code', monospace" font-size="20" font-weight="700" fill="#ff003c" text-anchor="middle" filter="url(#neonRed)">MACHINE C // ATTACKER</text>
+          <text x="500" y="45" font-family="'Fira Code', monospace" font-size="20" font-weight="700" fill="#00f0ff" text-anchor="middle" filter="url(#neonCyan)">MACHINE B // EDGE</text>
+          <text x="1040" y="45" font-family="'Fira Code', monospace" font-size="20" font-weight="700" fill="#b87aff" text-anchor="middle" filter="url(#neonPurple)">MACHINE A // CORE (IP: 10.164.125.17)</text>
+
+          <g font-family="'Rajdhani', sans-serif" font-size="15" fill="#e0e6ed" font-weight="500">
+            
+            <g stroke-width="1.5">
+              <rect x="40" y="100" width="240" height="90" rx="4" fill="#161622" stroke="#ff003c" filter="url(#neonRed)"/>
+              <rect x="40" y="260" width="240" height="90" rx="4" fill="#161622" stroke="#ff003c" filter="url(#neonRed)"/>
+            </g>
+            <g font-weight="700" font-size="20" fill="#ff003c">
+              <text x="60" y="130">Attack Console (UI)</text>
+              <text x="60" y="290">Attacker Service</text>
+            </g>
+            <g fill="#a1aab5">
+              <text x="60" y="155">Cấu hình &amp; tạo job</text>
+              <text x="60" y="175">tấn công (HTTP Flood).</text>
+              <text x="60" y="315">Sinh traffic thực tế</text>
+              <text x="60" y="335">nhắm vào Gateway.</text>
+            </g>
+
+            <g stroke-width="1.5">
+              <rect x="360" y="100" width="280" height="90" rx="4" fill="#161622" stroke="#00f0ff" filter="url(#neonCyan)"/>
+              <rect x="360" y="260" width="280" height="90" rx="4" fill="#161622" stroke="#00f0ff" filter="url(#neonCyan)"/>
+              <rect x="360" y="410" width="280" height="90" rx="4" fill="#161622" stroke="#00f0ff" filter="url(#neonCyan)"/>
+            </g>
+            <g font-weight="700" font-size="20" fill="#00f0ff">
+              <text x="380" y="130">Gateway (Nginx)</text>
+              <text x="380" y="290">Sensor (Log Parser)</text>
+              <text x="380" y="440">Protected Web</text>
+            </g>
+            <g fill="#a1aab5">
+              <text x="380" y="155">Nhận và chuyển tiếp</text>
+              <text x="380" y="175">request sang máy chủ Web.</text>
+              <text x="380" y="315">Đọc file Nginx Access Log</text>
+              <text x="380" y="335">ép kiểu &amp; đẩy lên Kafka.</text>
+              <text x="380" y="465">Tài sản đích cần bảo vệ</text>
+              <text x="380" y="485">(Website nội bộ).</text>
+            </g>
+
+            <g stroke-width="1.5">
+              <rect x="720" y="100" width="180" height="90" rx="4" fill="#161622" stroke="#7000ff" filter="url(#neonPurple)"/>
+              <rect x="940" y="100" width="180" height="90" rx="4" fill="#161622" stroke="#7000ff" filter="url(#neonPurple)"/>
+              <rect x="1160" y="100" width="190" height="90" rx="4" fill="#161622" stroke="#7000ff" filter="url(#neonPurple)"/>
+              
+              <rect x="1160" y="240" width="190" height="90" rx="4" fill="#161622" stroke="#7000ff" filter="url(#neonPurple)"/>
+              
+              <rect x="720" y="390" width="630" height="110" rx="4" fill="#161622" stroke="#fcee0a" filter="url(#neonYellow)"/>
+            </g>
+            
+            <g font-weight="700" font-size="19" fill="#b87aff">
+              <text x="740" y="130">Kafka Cluster</text>
+              <text x="960" y="130">Flink Pipeline</text>
+              <text x="1180" y="130">Inference API</text>
+              <text x="1180" y="270">Decision Engine</text>
+            </g>
+            <g font-weight="700" font-size="22" fill="#fcee0a">
+              <text x="740" y="430">MongoDB + Admin Dashboard (UI)</text>
+            </g>
+            
+            <g fill="#a1aab5" font-size="14">
+              <text x="740" y="155">Hàng đợi Stream</text>
+              <text x="740" y="175">(Raw, Features).</text>
+              
+              <text x="960" y="155">Tính toán Feature</text>
+              <text x="960" y="175">Realtime.</text>
+              
+              <text x="1180" y="155">CNN-LSTM Model:</text>
+              <text x="1180" y="175">Chấm attack_score.</text>
+              
+              <text x="1180" y="295">So khớp IP tài sản,</text>
+              <text x="1180" y="315">đánh giá Severity.</text>
+              
+              <text x="740" y="460">Lưu trữ Incident, hiển thị cảnh báo thời gian thực</text>
+              <text x="740" y="480">và hỗ trợ Admin ra quyết định phản hồi.</text>
+            </g>
+          </g>
+
+          <path d="M160,190 L160,250" stroke="#ff003c" stroke-width="2.5" fill="none" marker-end="url(#arrowRed)"/>
+          
+          <path d="M280,305 L320,305 L320,145 L350,145" stroke="#ff003c" stroke-width="2.5" fill="none" marker-end="url(#arrowRed)"/>
+          <g fill="#e0e6ed" font-size="12" font-family="'Fira Code', monospace">
+            <rect x="235" y="200" width="85" height="20" rx="2" fill="#1a1a24" stroke="#ff003c" stroke-width="1"/>
+            <text x="240" y="214">HTTP Flood</text>
+          </g>
+
+          <path d="M420,190 L420,400" stroke="#00f0ff" stroke-width="2.5" fill="none" marker-end="url(#arrowCyan)"/>
+          
+          <path d="M500,190 L500,250" stroke="#00f0ff" stroke-width="2" stroke-dasharray="5,5" fill="none" marker-end="url(#arrowCyan)"/>
+          <g fill="#00f0ff" font-size="12" font-family="'Fira Code', monospace">
+            <text x="508" y="225">Read Logs</text>
+          </g>
+
+          <path d="M640,305 L680,305 L680,145 L710,145" stroke="#7000ff" stroke-width="2.5" fill="none" marker-end="url(#arrowPurple)"/>
+          <g fill="#e0e6ed" font-size="12" font-family="'Fira Code', monospace">
+            <rect x="645" y="200" width="70" height="20" rx="2" fill="#1a1a24" stroke="#7000ff" stroke-width="1"/>
+            <text x="650" y="214">Push Raw</text>
+          </g>
+
+          <path d="M900,145 L930,145" stroke="#7000ff" stroke-width="2.5" fill="none" marker-end="url(#arrowPurple)"/>
+          <path d="M1120,145 L1150,145" stroke="#7000ff" stroke-width="2.5" fill="none" marker-end="url(#arrowPurple)"/>
+          
+          <path d="M1255,190 L1255,230" stroke="#7000ff" stroke-width="2.5" fill="none" marker-end="url(#arrowPurple)"/>
+          
+          <path d="M1255,330 L1255,380" stroke="#fcee0a" stroke-width="2.5" fill="none" marker-end="url(#arrowYellow)"/>
+
+        </svg>
+      </div>
+    </section>
+
+    <div class="grid-2" style="grid-template-columns: 2fr 1fr; align-items: start;">
+      <section class="section">
+        <h2 class="section-title">4 luồng cốt lõi</h2>
+        <div class="grid-2">
+          <div class="card card-attacker">
+            <h3 style="color: var(--color-attacker);">1. Tấn công</h3>
+            <p><strong>Attack Console</strong> phát lệnh. Dịch vụ ngầm tạo HTTP Flood thực tế đập thẳng vào Gateway biên.</p>
+          </div>
+          <div class="card card-edge">
+            <h3 style="color: var(--color-edge);">2. Traffic thật</h3>
+            <p><strong>Gateway</strong> nhận request, đẩy vào <strong>Web</strong>. Sensor chạy nền để đọc log truy cập ra dữ liệu thô.</p>
+          </div>
+          <div class="card card-core">
+            <h3 style="color: #b87aff;">3. Suy luận AI</h3>
+            <p>Kafka chuyển log đến <strong>Flink</strong> để rã Feature. Đẩy qua model <strong>CNN-LSTM</strong> để lấy điểm số dị thường.</p>
+          </div>
+          <div class="card card-dash">
+            <h3 style="color: var(--color-dashboard);">4. Cảnh báo</h3>
+            <p><strong>Decision Engine</strong> so khớp IP tài sản, định giá mức độ (Severity) và lưu thẳng lên Dashboard.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" style="background-color: rgba(0,0,0,0.2);">
+        <h2 class="section-title">Nhiệm vụ các Node</h2>
+        <div style="display: flex; flex-direction: column; gap: 15px;">
+          <div class="machine-card card" style="border-color: var(--color-attacker);">
+            <small style="color: var(--color-attacker);">MACHINE C</small>
+            <h3 style="margin: 0; font-size: 18px; color: #fff;">Attacker</h3>
+            <p style="font-size: 13px; color: var(--text-muted); margin:0;">Chỉ chạy UI điều khiển và script xả đạn (flood).</p>
+          </div>
+          <div class="machine-card card" style="border-color: var(--color-edge);">
+            <small style="color: var(--color-edge);">MACHINE B</small>
+            <h3 style="margin: 0; font-size: 18px; color: #fff;">Edge Node</h3>
+            <p style="font-size: 13px; color: var(--text-muted); margin:0;">Cửa ngõ Gateway, Web và trình cào Log (Sensor).</p>
+          </div>
+          <div class="machine-card card" style="border-color: var(--color-core);">
+            <small style="color: #b87aff;">MACHINE A</small>
+            <h3 style="margin: 0; font-size: 18px; color: #fff;">Core Node</h3>
+            <p style="font-size: 13px; color: var(--text-muted); margin:0;">Hệ sinh thái AI, Kafka, DB và Admin UI.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="section">
+      <h2 class="section-title">Kịch bản Demo Live</h2>
+      <p class="section-subtitle">Phần này giúp bạn nói rõ đang demo gì, nguồn dữ liệu đi từ đâu, và phải nhìn vào đâu để thấy hệ thống hoạt động.</p>
+
+      <div class="demo-grid">
+        <div class="card demo-card card-core">
+          <h3 style="color: #b87aff;">Demo 1 // Core-only Synthetic Stream</h3>
+          <p>Dùng khi muốn chứng minh pipeline <strong>Kafka -> Flink -> AI -> Dashboard</strong> đang chạy ổn ngay cả khi chưa nối đủ 3 máy.</p>
+          <p><strong>Kafka không tự sinh dữ liệu.</strong> Dữ liệu giả lập được tạo bởi <strong>traffic-producer</strong>, rồi mới bắn vào topic <strong>network-traffic-raw</strong> trên core.</p>
+          <div class="badge-row">
+            <span class="demo-badge">Nguồn data: traffic-producer</span>
+            <span class="demo-badge">Mục tiêu: kiểm tra AI pipeline</span>
+          </div>
+        </div>
+
+        <div class="card demo-card card-edge">
+          <h3 style="color: var(--color-edge);">Demo 2 // Edge Self-test</h3>
+          <p>Dùng khi muốn chứng minh <strong>Gateway nhận traffic thật</strong>, <strong>Sensor đọc log thật</strong> và đẩy flow event sang core.</p>
+          <p>Bạn bắn burst HTTP ngay trên máy edge vào <strong>:8088</strong>, rồi quan sát log <strong>nids-sensor</strong> và danh sách incident trên dashboard.</p>
+          <div class="badge-row">
+            <span class="demo-badge">Nguồn data: Gateway access log</span>
+            <span class="demo-badge">Mục tiêu: chứng minh log -> Kafka</span>
+          </div>
+        </div>
+
+        <div class="card demo-card card-attacker">
+          <h3 style="color: var(--color-attacker);">Demo 3 // Full Multi-machine Attack</h3>
+          <p>Dùng khi đủ 3 máy. Attack Console phát lệnh, Attacker Service sinh traffic, Edge ghi nhận log, Core phân tích và đẩy cảnh báo lên dashboard.</p>
+          <p>Đây là bản demo hoàn chỉnh nhất vì cho thấy cả <strong>control plane</strong>, <strong>data plane</strong> và <strong>human-in-the-loop</strong>.</p>
+          <div class="badge-row">
+            <span class="demo-badge">Nguồn data: attacker thật</span>
+            <span class="demo-badge">Mục tiêu: demo toàn cơ chế</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">Lệnh Demo Nhanh</h2>
+      <p class="section-subtitle">Mở vài cửa sổ này là bạn có thể vừa chạy demo vừa giải thích luồng dữ liệu ngay trên sơ đồ.</p>
+
+      <div class="command-grid">
+        <div class="command-stack">
+          <div class="card card-core">
+            <h3 style="color: #b87aff;">A. Theo dõi Core-only stream giả lập</h3>
+            <div class="terminal-block"><code>docker logs -f nids-traffic-producer
+docker logs -f nids-prediction-consumer</code></div>
+          </div>
+
+          <div class="card card-edge">
+            <h3 style="color: var(--color-edge);">B. Tự bắn burst trên máy Edge</h3>
+            <div class="terminal-block"><code>docker logs -f nids-sensor
+1..80 | ForEach-Object { curl.exe -fsS http://127.0.0.1:8088/ > $null }</code></div>
+          </div>
+
+          <div class="card card-dash">
+            <h3 style="color: var(--color-dashboard);">C. Trang nên mở khi demo</h3>
+            <div class="terminal-block"><code>http://10.164.125.17:3000/admin/dashboard
+http://10.164.125.17:3000/admin/incidents</code></div>
+          </div>
+        </div>
+
+        <div class="checklist">
+          <div class="check-item">
+            <strong>Dấu hiệu thành công 01</strong>
+            <span>Log <strong>nids-traffic-producer</strong> hoặc <strong>nids-sensor</strong> tiếp tục sinh dòng mới, chứng minh có nguồn stream đi vào Kafka.</span>
+          </div>
+
+          <div class="check-item">
+            <strong>Dấu hiệu thành công 02</strong>
+            <span>Trên dashboard, chỉ số tổng quan tăng dần và trang <strong>Admin Incidents</strong> xuất hiện thêm bản ghi mới theo thời gian thực.</span>
+          </div>
+
+          <div class="check-item">
+            <strong>Dấu hiệu thành công 03</strong>
+            <span>Nếu cần giải thích, hãy nói rõ: <strong>Kafka không tự sinh dữ liệu</strong>; nó chỉ là bus trung gian nhận event từ <strong>traffic-producer</strong> hoặc <strong>sensor</strong>.</span>
+          </div>
+
+          <div class="check-item">
+            <strong>Kịch bản nói ngắn gọn</strong>
+            <span>"Nguồn traffic đi vào Gateway hoặc traffic-producer, Kafka giữ stream, Flink và AI phân tích, Decision Engine ghi incident, Dashboard hiển thị để admin review."</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

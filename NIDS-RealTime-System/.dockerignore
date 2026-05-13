@@ -1,0 +1,11 @@
+dashboard/node_modules
+dashboard/npm-debug.log
+dashboard/.npm
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.git

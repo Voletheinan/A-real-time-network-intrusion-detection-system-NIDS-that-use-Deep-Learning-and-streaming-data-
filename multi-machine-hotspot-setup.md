@@ -799,6 +799,25 @@ Script se sinh:
 - `NIDS-RealTime-System/deploy/multi_machine/generated/attacker-firewall.ps1`
 - `NIDS-RealTime-System/deploy/multi_machine/generated/summary.md`
 
+Neu ban moi setup rieng may A truoc, chua biet IP may `edge` va `attacker`, co the dung inventory toi thieu cho role `core`, vi du:
+
+- `NIDS-RealTime-System/deploy/multi_machine/inventory.laptop-a.core.yaml`
+
+Lenh chay:
+
+```powershell
+python NIDS-RealTime-System/deploy/multi_machine/generate_configs.py --inventory NIDS-RealTime-System/deploy/multi_machine/inventory.laptop-a.core.yaml --role core
+```
+
+Lenh nay van sinh:
+
+- `NIDS-RealTime-System/deploy/multi_machine/generated/shared.overlay.yaml`
+- `NIDS-RealTime-System/docker/compose.core.generated.yml`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/core-firewall.ps1`
+- `NIDS-RealTime-System/deploy/multi_machine/generated/summary.md`
+
+Luc da co IP may `edge` va `attacker`, ban bo sung lai inventory roi chay lai script de sinh day du ca 3 role.
+
 ### 19.3 Vi sao cach nay gon hon
 
 - ban chi sua 1 file inventory
