@@ -1,94 +1,118 @@
-# NIDS Real-Time System Workspace
+# Hệ thống NIDS thời gian thực dùng Deep Learning và dữ liệu streaming
 
-Workspace nay chua he thong phat hien xam nhap mang thoi gian thuc dua tren Kafka, Flink, FastAPI, TensorFlow/Keras, MongoDB, Redis, Elasticsearch, MLflow va dashboard Node.js. Ung dung runtime chinh nam trong `NIDS-RealTime-System/`.
+Repository này chứa một hệ thống phát hiện xâm nhập mạng theo thời gian thực, kết hợp pipeline streaming với mô hình Deep Learning. Hệ thống nhận traffic mạng, biến đổi thành đặc trưng, dự đoán nguy cơ tấn công bằng mô hình CNN-LSTM, áp dụng chính sách phản ứng tự động, lưu dữ liệu vào MongoDB và hiển thị kết quả trên dashboard quản trị.
 
-README nay mo ta theo code va Docker Compose hien tai, bao gom ca moi truong lab va kich ban tan cong dung de demo.
+Mã nguồn runtime chính nằm trong thư mục `NIDS-RealTime-System/`.
 
-## 1. Tong quan
+## 1. Tổng quan hệ thống
 
-Muc tieu cua du an:
+Mục tiêu của hệ thống là mô phỏng một kiến trúc NIDS hiện đại có khả năng xử lý dữ liệu liên tục:
 
-- Thu thap traffic mang theo thoi gian thuc.
-- Bien doi raw traffic thanh feature vector.
-- Goi model CNN-LSTM de du doan benign/attack.
-- Ap dung nguong rui ro de tao alert/incident.
-- Hien thi tren dashboard va luu vao MongoDB.
-- Ho tro continuous learning/retrain khi co du mau da gan nhan.
+- Thu thập traffic mạng từ producer giả lập hoặc sensor trong môi trường lab.
+- Đẩy sự kiện traffic vào Kafka để xử lý streaming.
+- Dùng Flink để chuẩn hóa và tạo feature vector.
+- Gọi FastAPI inference service để dự đoán bằng mô hình CNN-LSTM.
+- Đưa kết quả dự đoán vào Decision Engine để phân loại mức độ nguy hiểm.
+- Tạo incident nếu traffic tấn công trúng protected asset.
+- Tự động áp dụng policy đối với incident critical.
+- Hiển thị prediction, alert, incident và asset trên dashboard Node.js.
+- Lưu prediction, detected attack và incident vào MongoDB để phục vụ báo cáo và retrain.
 
-Luong runtime mac dinh:
+Luồng xử lý mặc định:
 
 ```text
-traffic-producer hoac lab sensor
-        -> Kafka topic network-traffic-raw
-        -> Flink feature pipeline
-        -> Kafka topic network-traffic-features
-        -> async inference worker
-        -> FastAPI inference API /predict
-        -> Kafka topic network-traffic-predictions
-        -> prediction consumer + DecisionEngine
-        -> MongoDB + dashboard
+Traffic producer / Lab sensor
+        |
+        v
+Kafka topic: network-traffic-raw
+        |
+        v
+Flink feature pipeline
+        |
+        v
+Kafka topic: network-traffic-features
+        |
+        v
+Async inference worker
+        |
+        v
+FastAPI inference API /predict
+        |
+        v
+Kafka topic: network-traffic-predictions
+        |
+        v
+Prediction consumer + Decision Engine
+        |
+        +--> MongoDB
+        +--> Dashboard
+        +--> Security incidents
 ```
 
-## 2. Cau truc thu muc quan trong
+## 2. Kiến trúc runtime
 
-| Thu muc/file | Vai tro | Trang thai su dung |
+Hệ thống được chia thành bốn lớp chính.
+
+| Lớp | Thành phần | Vai trò |
 | --- | --- | --- |
-| `NIDS-RealTime-System/ingestion/` | Producer Kafka, synthetic simulator, replay historical dataset | Dang dung boi `traffic-producer` |
-| `NIDS-RealTime-System/streaming/` | PyFlink job doc raw topic va tao feature | Dang dung boi `flink-pipeline` |
-| `NIDS-RealTime-System/serving/` | FastAPI model server, endpoint `/predict`, `/reload-model`, `/metrics` | Dang dung boi `inference-api` |
-| `NIDS-RealTime-System/orchestration/` | Inference worker, prediction consumer, continuous learning loop | Dang dung |
-| `NIDS-RealTime-System/storage/` | Mongo, Elasticsearch, Data Lake, Feature Store connector, DecisionEngine | Dang dung mot phan |
-| `NIDS-RealTime-System/ml/` | Model CNN-LSTM, feature list, inference artifact, training code | Dang dung |
-| `NIDS-RealTime-System/pipeline/` | Retrain pipeline va parquet artifact tam | Dang dung khi retrain |
-| `NIDS-RealTime-System/lab/` | Protected web, gateway, sensor, attacker, attack console | Dang dung trong lab/demo |
-| `NIDS-RealTime-System/feature_store/` | Offline feature parquet neu bat feature store | Co code nhung mac dinh dang tat |
-| `NIDS-RealTime-System/logs/` | Log local placeholder | Gan nhu khong dung trong compose hien tai |
-| `NIDS-RealTime-System/docker/` | Compose file va script van hanh | Dang dung |
-| `NIDS-RealTime-System/Dockerfile.app` | Build image Python app chung | Dang dung |
-| `NIDS-RealTime-System/Dockerfile.flink` | Build image PyFlink rieng | Dang dung |
+| Thu thập dữ liệu | `traffic-producer`, `sensor`, `gateway`, `attacker`, `attack-console` | Sinh traffic giả lập hoặc tạo traffic HTTP flood trong lab |
+| Streaming | Kafka, Flink | Nhận raw event, tạo feature, truyền dữ liệu giữa các service |
+| AI inference | `inference-worker`, `inference-api`, mô hình CNN-LSTM | Chuẩn hóa feature, gọi model, trả về attack score và nhãn dự đoán |
+| Quyết định và hiển thị | `prediction-consumer`, `DecisionEngine`, MongoDB, dashboard | Tính severity, tạo incident, áp dụng policy, lưu dữ liệu và hiển thị realtime |
 
-Luu y: Dockerfile nam o root cua `NIDS-RealTime-System/` vi compose trong `docker/` dang build voi `context: ..`. Thu muc `docker/` chu yeu chua compose va script chay stack.
+Trong môi trường demo, hệ thống có thêm lab HTTP flood:
 
-## 3. Runtime services trong Docker Compose
+```text
+attack-console -> attacker -> gateway -> protected-web
+                              |
+                              v
+                         sensor đọc log
+                              |
+                              v
+                         Kafka raw topic
+```
 
-Compose chinh:
+## 3. Công nghệ sử dụng
+
+| Nhóm | Công nghệ |
+| --- | --- |
+| Streaming | Apache Kafka, Apache Flink |
+| AI/ML | TensorFlow/Keras, CNN-LSTM, scikit-learn scaler |
+| API | FastAPI |
+| Dashboard | Node.js, Express, Pug, Socket.IO |
+| Lưu trữ | MongoDB, Redis, Elasticsearch, MLflow |
+| Triển khai local | Docker Compose |
+| Lab demo | Nginx gateway, protected web, attacker service, sensor service |
+
+Một số thành phần như Elasticsearch, Redis, MLflow, feature store và data lake đã có cấu trúc trong compose/code, nhưng không phải tất cả đều là luồng bắt buộc trong demo mặc định.
+
+## 4. Cấu trúc thư mục quan trọng
+
+| Thư mục/file | Vai trò |
+| --- | --- |
+| `NIDS-RealTime-System/ingestion/` | Producer Kafka, simulator, replay dữ liệu lịch sử |
+| `NIDS-RealTime-System/streaming/` | PyFlink job đọc raw topic và tạo feature |
+| `NIDS-RealTime-System/serving/` | FastAPI model server, endpoint `/predict`, `/reload-model`, `/metrics` |
+| `NIDS-RealTime-System/orchestration/` | Inference worker, prediction consumer, continuous learning |
+| `NIDS-RealTime-System/storage/` | Mongo connector, Decision Engine, Elasticsearch, data lake, feature store |
+| `NIDS-RealTime-System/ml/` | Model CNN-LSTM, feature schema, inference artifact, training code |
+| `NIDS-RealTime-System/pipeline/` | Retrain pipeline và dataset artifact sinh ra khi retrain |
+| `NIDS-RealTime-System/lab/` | Protected web, gateway, sensor, attacker, attack console |
+| `NIDS-RealTime-System/configs/` | File cấu hình hệ thống |
+| `NIDS-RealTime-System/docker/` | Docker Compose và script chạy nhanh |
+| `reporting/` | Script/tài nguyên phục vụ báo cáo đánh giá |
+
+Compose chính nằm tại:
 
 ```text
 NIDS-RealTime-System/docker/kafka-docker-compose.yml
 ```
 
-Nhom ha tang:
+## 5. Các URL mặc định
 
-- `zookeeper`, `kafka`, `kafka-init`, `kafka-ui`
-- `mongodb`
-- `redis`
-- `elasticsearch`
-- `mlflow`
-- `flink-jobmanager`, `flink-taskmanager`
-
-Nhom ung dung:
-
-- `inference-api`: chay `python -m serving.api`
-- `flink-pipeline`: chay `python -m streaming.flink_job`
-- `inference-worker`: chay `python -m orchestration.async_inference_worker`
-- `prediction-consumer`: chay `python -m orchestration.prediction_consumer`
-- `traffic-producer`: chay `python -m ingestion.kafka_producer`
-- `continuous-learning`: chay `python -m orchestration.continuous_learning`
-- `dashboard`: Node.js dashboard
-
-Nhom lab tan cong:
-
-- `protected-web`: web target noi bo
-- `gateway`: Nginx gateway public ra host
-- `sensor`: doc log gateway va publish raw flow vao Kafka
-- `attacker`: service gui HTTP request tan cong
-- `attack-console`: UI/API tao attack job
-
-## 4. Cong mac dinh
-
-| Dich vu | URL |
+| Màn hình/dịch vụ | URL |
 | --- | --- |
-| Dashboard tong quan | `http://localhost:3000/admin/dashboard` |
+| Dashboard tổng quan | `http://localhost:3000/admin/dashboard` |
 | Security Incidents | `http://localhost:3000/admin/incidents` |
 | Protected Assets | `http://localhost:3000/admin/protected-assets` |
 | Attack Console | `http://localhost:3001` |
@@ -100,76 +124,68 @@ Nhom lab tan cong:
 | MongoDB | `localhost:27018` |
 | Elasticsearch | `http://localhost:9200` |
 
-## 5. Huong dan chay he thong
+## 6. Hướng dẫn chạy hệ thống
 
-### 5.1 Yeu cau truoc khi chay
+### 6.1 Yêu cầu trước khi chạy
 
-Can cai san:
+Cần cài sẵn:
 
-- Docker Desktop va Docker Compose.
-- PowerShell tren Windows.
-- Toi thieu 8 GB RAM trong Docker Desktop de chay du Kafka, Flink, MongoDB, model API va dashboard.
+- Docker Desktop.
+- Docker Compose.
+- PowerShell trên Windows.
+- Tối thiểu khoảng 8 GB RAM cấp cho Docker Desktop nếu muốn chạy đủ Kafka, Flink, MongoDB, model API và dashboard.
 
-Kiem tra Docker dang san sang:
+Kiểm tra Docker:
 
 ```powershell
 docker version
 docker compose version
 ```
 
-Neu may da co service dung cac cong `3000`, `3001`, `5000`, `8000`, `8080`, `8081`, `8088`, `9092`, `9200`, `27018`, hay tat service do truoc khi chay stack.
+Nếu máy đang dùng các cổng `3000`, `3001`, `5000`, `8000`, `8080`, `8081`, `8088`, `9092`, `9200`, `27018`, hãy tắt service đang chiếm cổng trước khi chạy.
 
-### 5.2 Chay full stack bang Docker Compose
+### 6.2 Chạy toàn bộ hệ thống
 
-Chay tu thu muc workspace `DA2`:
+Chạy từ thư mục gốc `DA2`:
 
 ```powershell
 docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml up --build
 ```
 
-Lenh nay se build image `nids-app:local`, `nids-flink:local` va chay toan bo pipeline:
-
-```text
-Kafka -> Flink -> Inference API -> Inference Worker -> Prediction Consumer -> MongoDB -> Dashboard
-```
-
-Neu muon chay nen de van dung terminal khac:
+Nếu muốn chạy nền:
 
 ```powershell
 docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml up -d --build
 ```
 
-Kiem tra trang thai container:
+Kiểm tra trạng thái container:
 
 ```powershell
 docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml ps
 ```
 
-Cho den khi cac service chinh o trang thai `running` hoac `healthy`, sau do mo:
+Khi các service chính ở trạng thái `running` hoặc `healthy`, mở dashboard tại:
 
-| Man hinh | URL |
-| --- | --- |
-| Dashboard tong quan | `http://localhost:3000/admin/dashboard` |
-| Security Incidents | `http://localhost:3000/admin/incidents` |
-| Protected Assets | `http://localhost:3000/admin/protected-assets` |
-| Attack Console | `http://localhost:3001` |
-| Protected Web | `http://localhost:8088` |
-| Kafka UI | `http://localhost:8080` |
-| Flink UI | `http://localhost:8081` |
-| Inference API health | `http://localhost:8000/health` |
+```text
+http://localhost:3000/admin/dashboard
+```
 
-### 5.3 Chay nhanh lab/demo attack
+### 6.3 Chạy nhanh môi trường lab/demo
 
-Neu chi can demo luong tan cong HTTP flood qua gateway, dung script Phase 3:
+Nếu chỉ cần demo luồng HTTP flood qua gateway:
 
 ```powershell
 cd NIDS-RealTime-System/docker
 .\phase3-up.ps1
 ```
 
-Script nay start cac service can cho demo lab: Kafka, MongoDB, dashboard, inference API, Flink pipeline, inference worker, prediction consumer, protected web, gateway, sensor, attacker va attack console.
+Script này khởi động nhóm service cần cho demo:
 
-Luu y: `phase3-up.ps1` khong build image. Neu moi clone repo hoac vua sua Dockerfile/dependency, hay build truoc:
+- Kafka, MongoDB, dashboard.
+- Inference API, Flink pipeline, inference worker, prediction consumer.
+- Protected web, gateway, sensor, attacker, attack console.
+
+Lưu ý: `phase3-up.ps1` chỉ chạy service, không build image. Nếu mới clone repo hoặc vừa sửa Dockerfile/dependency, build trước:
 
 ```powershell
 cd ..\..
@@ -178,16 +194,16 @@ cd NIDS-RealTime-System/docker
 .\phase3-up.ps1
 ```
 
-### 5.4 Tao traffic tan cong de kiem tra dashboard
+### 6.4 Tạo traffic tấn công để kiểm tra
 
-Chay attack verification tu PowerShell:
+Cách nhanh nhất là dùng script verify:
 
 ```powershell
 cd NIDS-RealTime-System/docker
 .\phase3-verify.ps1
 ```
 
-Hoac tao job bang API:
+Hoặc tạo attack job bằng API:
 
 ```powershell
 $body = @{
@@ -203,16 +219,144 @@ Invoke-RestMethod -Method Post `
   -Body $body
 ```
 
-Sau do xem:
+Sau khi tạo attack, kiểm tra:
 
-- `http://localhost:3000/admin/dashboard`: prediction/alert realtime.
-- `http://localhost:3000/admin/incidents`: incident va policy automation.
-- `docker logs -f nids-sensor`: sensor publish flow tu gateway log.
-- `docker logs -f nids-prediction-consumer`: decision va incident duoc tao.
+- `http://localhost:3000/admin/dashboard`: prediction và alert realtime.
+- `http://localhost:3000/admin/incidents`: incident và policy automation.
+- `docker logs -f nids-sensor`: sensor publish flow từ gateway log.
+- `docker logs -f nids-prediction-consumer`: Decision Engine tạo decision/incident.
 
-### 5.5 Cac lenh van hanh hay dung
+### 6.5 Dừng hệ thống
 
-Xem log cac service chinh:
+Dừng stack nhưng giữ volume dữ liệu:
+
+```powershell
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml down
+```
+
+Dừng stack và xóa volume:
+
+```powershell
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml down -v
+```
+
+Lệnh `down -v` sẽ xóa dữ liệu Kafka, MongoDB, Elasticsearch và MLflow đã sinh trong lần chạy trước.
+
+## 7. Các service chính trong Docker Compose
+
+| Service | Vai trò |
+| --- | --- |
+| `nids-kafka` | Kafka broker |
+| `nids-kafka-ui` | Giao diện xem topic Kafka |
+| `nids-flink-jobmanager`, `nids-flink-taskmanager` | Runtime Flink |
+| `nids-flink-pipeline` | Job tạo feature từ raw event |
+| `nids-inference-api` | FastAPI phục vụ model CNN-LSTM |
+| `nids-inference-worker` | Đọc feature topic và gọi inference API |
+| `nids-prediction-consumer` | Đọc prediction topic, chạy Decision Engine |
+| `nids-dashboard` | Dashboard quản trị realtime |
+| `nids-mongodb` | Lưu prediction, attack, incident, asset |
+| `nids-protected-web` | Web mục tiêu trong lab |
+| `nids-gateway` | Gateway Nginx public ra host |
+| `nids-sensor` | Đọc log gateway và publish raw flow |
+| `nids-attacker` | Service gửi traffic tấn công |
+| `nids-attack-console` | UI/API tạo attack job |
+
+## 8. Model và feature schema
+
+Model đang dùng là CNN-LSTM trong:
+
+```text
+NIDS-RealTime-System/ml/model/cnn_lstm.py
+```
+
+Inference API load active artifact từ:
+
+```text
+NIDS-RealTime-System/ml/model_store/active_model.keras
+NIDS-RealTime-System/ml/model_store/active_scaler.joblib
+NIDS-RealTime-System/ml/model_store/active_metadata.json
+```
+
+Nếu active artifact chưa tồn tại, hệ thống bootstrap từ seed artifact:
+
+```text
+Data/models/cnn_lstm_luflow.keras
+Data/models/model_metadata.json
+Data/processed_data/standard_scaler.joblib
+```
+
+Schema feature mặc định có 15 cột:
+
+```text
+avg_ipt, bytes_in, bytes_out, dest_ip, dest_port, entropy,
+num_pkts_in, num_pkts_out, proto, src_ip, src_port,
+time_end, time_start, total_entropy, duration
+```
+
+## 9. Decision Engine và chính sách incident
+
+`prediction-consumer` đọc kết quả từ topic `network-traffic-predictions`, sau đó gọi `DecisionEngine` để:
+
+1. Tính severity từ `attack_score`.
+2. Xác định response mode.
+3. Lưu prediction/attack vào MongoDB.
+4. Tạo security incident nếu attack trúng protected asset.
+5. Tự động ghi nhận action theo policy đối với incident critical.
+6. Đẩy dữ liệu mới sang dashboard.
+
+Chính sách mặc định:
+
+| Severity | Điều kiện | Hành động |
+| --- | --- | --- |
+| `normal` | `score < 0.55` | Baseline monitoring |
+| `low` | `score >= 0.55` | Chỉ ghi nhận telemetry, không tạo incident |
+| `medium` | `score >= 0.75` | Đưa lên dashboard monitoring |
+| `high` | `score >= 0.90` | Escalate và gửi admin notification |
+| `critical` | `score >= 0.95` | Tự động mitigation theo config, mặc định `block_source` |
+
+Cấu hình policy nằm trong:
+
+```text
+NIDS-RealTime-System/configs/system_config.yaml
+```
+
+Các giá trị quan trọng:
+
+```yaml
+decision_engine:
+  low_severity_threshold: 0.55
+  attack_threshold: 0.75
+  high_severity_threshold: 0.9
+  critical_severity_threshold: 0.95
+  critical_auto_action: block_source
+```
+
+## 10. Continuous learning và retrain
+
+Service `continuous-learning` điều phối retrain theo luồng:
+
+```text
+orchestration/continuous_learning.py
+        -> pipeline/retrain_pipeline.py
+        -> ml/training/train_cnn_lstm.py
+```
+
+Nguồn dữ liệu retrain:
+
+- MongoDB collection `predictions`.
+- MongoDB collection `detected_attacks`.
+
+Mặc định pipeline ưu tiên sample có nhãn tin cậy:
+
+- `label` thuộc `{0, 1}`.
+- `label_status` là `confirmed_human` hoặc `ground_truth`.
+- Feature hợp lệ theo schema.
+
+Sau khi retrain, hệ thống tạo candidate model, so sánh metric với active model và promote candidate nếu tốt hơn.
+
+## 11. Lệnh vận hành thường dùng
+
+Xem log:
 
 ```powershell
 docker logs -f nids-dashboard
@@ -223,33 +367,7 @@ docker logs -f nids-prediction-consumer
 docker logs -f nids-sensor
 ```
 
-Restart rieng dashboard sau khi sua Pug/JS/CSS:
-
-```powershell
-docker restart nids-dashboard
-```
-
-Restart rieng model API sau khi thay artifact model:
-
-```powershell
-docker restart nids-inference-api
-```
-
-Dung stack:
-
-```powershell
-docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml down
-```
-
-Dung va xoa volume:
-
-```powershell
-docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml down -v
-```
-
-Xoa volume se mat du lieu Kafka, MongoDB, Elasticsearch va MLflow da sinh trong lan chay truoc.
-
-### 5.6 Kiem tra API nhanh
+Kiểm tra API:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
@@ -257,222 +375,56 @@ Invoke-RestMethod http://127.0.0.1:8000/metrics
 Invoke-RestMethod http://127.0.0.1:3000/api/stats
 ```
 
-## 6. Kich ban traffic va tan cong
-
-He thong hien co 3 cach tao traffic.
-
-### 6.1 Synthetic producer
-
-Service `traffic-producer` sinh event gia lap va day vao Kafka topic `network-traffic-raw`.
-
-Mode trong code:
-
-- `fixed`: toc do gui co dinh.
-- `random`: toc do gui thay doi trong khoang min/max.
-- `historical_profile`: replay timing tu CSV/Parquet.
-
-Trong compose hien tai, producer dang chay mode `random`:
-
-```text
-python -m ingestion.kafka_producer --mode random --min-rate 1 --max-rate 20 --count 0 --malicious-ratio 0.25
-```
-
-Synthetic attack label duoc sinh trong `ingestion/data_simulator.py`, gom:
-
-- `ddos`
-- `portscan`
-- `bruteforce`
-
-Day la traffic gia lap de giu pipeline co du lieu lien tuc.
-
-### 6.2 Historical profile replay
-
-Mode `historical_profile` dung de replay CSV/Parquet lich su. File dau vao can co cac cot feature theo schema full va cot label:
-
-```text
-avg_ipt, bytes_in, bytes_out, dest_ip, dest_port, entropy,
-num_pkts_in, num_pkts_out, proto, src_ip, src_port,
-time_end, time_start, total_entropy, duration,
-label, label_name
-```
-
-Vi du chay tay:
+Restart riêng dashboard sau khi sửa Pug/JS/CSS:
 
 ```powershell
-cd NIDS-RealTime-System
-python -m ingestion.kafka_producer --config configs/system_config.yaml --mode historical_profile --dataset-path ..\processed_data\test_processed.csv --replay-speed 10 --count 1000
+docker restart nids-dashboard
 ```
 
-### 6.3 Lab HTTP flood qua gateway
-
-Day la kich ban tan cong that trong lab:
-
-```text
-attack-console -> attacker -> gateway -> protected-web
-                              |
-                              v
-                         sensor log
-                              |
-                              v
-                       Kafka raw topic
-```
-
-Thanh phan:
-
-- `protected-web`: target web noi bo trong subnet `192.168.1.0/24`.
-- `gateway`: Nginx expose ra host tai `http://127.0.0.1:8088`.
-- `attacker`: gui request HTTP toi `http://gateway/`.
-- `attack-console`: UI tai `http://127.0.0.1:3001`.
-- `sensor`: tail file `/var/log/nids/access.sensor.json`, gom log thanh flow 2 giay, publish vao Kafka.
-
-Attack type hien duoc ho tro:
-
-- `http_flood`
-
-Co the tao attack tu UI `http://127.0.0.1:3001`, hoac gui API:
+Restart riêng inference API sau khi thay model artifact:
 
 ```powershell
-$body = @{
-  target_asset_id = "protected-web"
-  attack_type = "http_flood"
-  rate = 25
-  duration_seconds = 4
-} | ConvertTo-Json
-
-Invoke-RestMethod -Method Post `
-  -Uri "http://127.0.0.1:3001/api/jobs" `
-  -ContentType "application/json" `
-  -Body $body
+docker restart nids-inference-api
 ```
 
-Xem log sensor va decision:
+## 12. Troubleshooting nhanh
+
+Nếu dashboard không cập nhật:
+
+- Kiểm tra `nids-dashboard` có healthy không.
+- Kiểm tra `nids-prediction-consumer` có log `Decision made` không.
+- Kiểm tra MongoDB có chạy không.
 
 ```powershell
-docker logs -f nids-sensor
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml ps
+docker logs -f nids-dashboard
 docker logs -f nids-prediction-consumer
 ```
 
-Ket qua ky vong:
-
-- `nids-sensor` in `Published sensor flow`.
-- `nids-prediction-consumer` in `Decision made`.
-- Dashboard cap nhat prediction/incident neu score vuot nguong.
-
-## 7. Model va feature schema
-
-Model dang dung:
-
-- Kieu model: CNN-LSTM trong `NIDS-RealTime-System/ml/model/cnn_lstm.py`.
-- Active model duoc serve boi `serving/api.py`.
-- Schema mac dinh hien tai: `full`.
-- So feature mac dinh: `15`.
-
-Thu tu feature full:
+Nếu inference API báo thiếu model/scaler, kiểm tra seed artifact:
 
 ```text
-avg_ipt, bytes_in, bytes_out, dest_ip, dest_port, entropy,
-num_pkts_in, num_pkts_out, proto, src_ip, src_port,
-time_end, time_start, total_entropy, duration
+Data/models/cnn_lstm_luflow.keras
+Data/models/model_metadata.json
+Data/processed_data/standard_scaler.joblib
 ```
 
-Bootstrap artifact duoc mount trong compose:
+Nếu attack console không tạo được job:
 
-- Seed model: `Data/models/cnn_lstm_luflow.keras`
-- Seed metadata: `Data/models/model_metadata.json`
-- Seed scaler: `Data/processed_data/standard_scaler.joblib`
-
-Active artifact khi container chay:
-
-- `NIDS-RealTime-System/ml/model_store/active_model.keras`
-- `NIDS-RealTime-System/ml/model_store/active_scaler.joblib`
-- `NIDS-RealTime-System/ml/model_store/active_metadata.json`
-
-Neu active artifact chua co, `ml/inference/artifacts.py` se copy tu seed artifact.
-
-## 8. Config quan trong
-
-File config chinh:
-
-```text
-NIDS-RealTime-System/configs/system_config.yaml
+```powershell
+docker logs -f nids-attack-console
+docker logs -f nids-attacker
+docker logs -f nids-gateway
 ```
 
-Gia tri dang quan tam trong config hien tai:
+Nếu sensor không publish flow:
 
-- `flink.inference_topology: external_worker`
-- `flink.inference_mode: api`
-- `flink.use_window_aggregation: false`
-- `model.feature_schema: full`
-- `model.expected_num_features: 15`
-- `decision_engine.attack_threshold: 0.75`
-- `decision_engine.high_severity_threshold: 0.9`
-- `storage.enable_mongo: true`
-- `storage.enable_elasticsearch: false`
-- `storage.enable_data_lake: false`
-- `storage.enable_feature_store: false`
-- `training.enable_retrain: true`
-- `training.require_ground_truth_for_retrain: true`
-
-Nghia la:
-
-- Runtime mac dinh luu MongoDB.
-- Elasticsearch, data lake va feature store co code nhung dang tat.
-- Retrain bat ve mat config, nhung can du sample attack da duoc gan nhan/ground truth.
-
-## 9. Decision va dashboard
-
-`prediction-consumer` doc topic `network-traffic-predictions`, sau do:
-
-1. Chuan hoa feature theo schema.
-2. Goi `DecisionEngine`.
-3. Tinh severity theo `attack_score`.
-4. Luu prediction/attack vao MongoDB.
-5. Neu attack trung protected asset thi tao security incident.
-6. Push prediction/incident sang dashboard qua HTTP.
-
-Severity policy:
-
-| Severity | Dieu kien mac dinh | Hanh dong |
-| --- | --- | --- |
-| `normal` | score < 0.55 | baseline monitoring |
-| `low` | score >= 0.55 | record only |
-| `medium` | score >= 0.75 | dua vao dashboard monitoring |
-| `high` | score >= 0.90 | tu dong escalated va gui admin notification |
-| `critical` | score >= 0.95 | auto action theo config, mac dinh `block_source` |
-
-## 10. Continuous learning va retrain
-
-Service `continuous-learning` dieu phoi retrain:
-
-```text
-orchestration/continuous_learning.py
-        -> pipeline/retrain_pipeline.py
-        -> ml/training/train_cnn_lstm.py
+```powershell
+docker logs -f nids-sensor
+docker logs -f nids-gateway
 ```
 
-Nguon du lieu retrain:
-
-- MongoDB collection `predictions`
-- MongoDB collection `detected_attacks`
-
-Mac dinh chi nhan sample co:
-
-- `label` thuoc `{0, 1}`
-- `label_status` thuoc `confirmed_human` hoac `ground_truth`
-- feature hop le theo schema
-
-Sau khi retrain:
-
-1. Tao parquet dataset trong `NIDS-RealTime-System/pipeline/artifacts/`.
-2. Train candidate CNN-LSTM.
-3. Luu candidate vao `NIDS-RealTime-System/ml/model_store/candidates/`.
-4. So sanh `f1_macro` voi active model.
-5. Neu candidate tot hon thi promote thanh active model.
-6. Goi `/reload-model` de inference API nap model moi.
-
-Luu y quan trong: neu chi co prediction tu model ma chua duoc human/ground truth xac nhan, retrain co the khong du dieu kien chay vi `require_ground_truth_for_retrain: true`.
-
-## 11. File nen doc truoc khi sua code
+## 13. File nên đọc khi phát triển tiếp
 
 - `NIDS-RealTime-System/docker/kafka-docker-compose.yml`
 - `NIDS-RealTime-System/configs/system_config.yaml`
@@ -481,79 +433,18 @@ Luu y quan trong: neu chi co prediction tu model ma chua duoc human/ground truth
 - `NIDS-RealTime-System/orchestration/async_inference_worker.py`
 - `NIDS-RealTime-System/orchestration/prediction_consumer.py`
 - `NIDS-RealTime-System/storage/decision_engine.py`
-- `NIDS-RealTime-System/orchestration/continuous_learning.py`
-- `NIDS-RealTime-System/pipeline/retrain_pipeline.py`
-- `NIDS-RealTime-System/ml/training/train_cnn_lstm.py`
 - `NIDS-RealTime-System/lab/sensor/service.py`
 - `NIDS-RealTime-System/lab/attacker_service/app.py`
+- `NIDS-RealTime-System/dashboard/index.js`
 
-## 12. Dependencies
+## 14. Artifact sinh ra khi chạy
 
-Python runtime app:
+Các thư mục/file sau có thể được sinh ra trong quá trình chạy:
 
-```text
-NIDS-RealTime-System/requirements.runtime.txt
-```
+- `NIDS-RealTime-System/ml/model_store/`: active và candidate model.
+- `NIDS-RealTime-System/pipeline/artifacts/`: parquet dataset cho retrain.
+- `NIDS-RealTime-System/data_lake/`: chỉ có dữ liệu nếu bật data lake.
+- `NIDS-RealTime-System/feature_store/offline/`: chỉ có dữ liệu nếu bật feature store.
+- Docker volumes của Kafka, MongoDB, Elasticsearch, MLflow và gateway sensor logs.
 
-PyFlink runtime:
-
-```text
-NIDS-RealTime-System/requirements.flink.txt
-```
-
-Dashboard Node.js:
-
-```text
-NIDS-RealTime-System/dashboard/package.json
-```
-
-Root `requirements.txt` chu yeu phuc vu notebook/local analysis, khong phai dependency chinh cua Docker runtime.
-
-## 13. Artifact sinh ra khi chay
-
-- `NIDS-RealTime-System/ml/model_store/`: active va candidate model artifacts.
-- `NIDS-RealTime-System/pipeline/artifacts/`: parquet retrain dataset.
-- `NIDS-RealTime-System/data_lake/`: chi sinh ra neu bat data lake.
-- `NIDS-RealTime-System/feature_store/offline/`: chi ghi file neu bat feature store.
-- Docker volumes: Kafka, MongoDB, Elasticsearch, MLflow, gateway sensor logs.
-
-## 14. Troubleshooting nhanh
-
-Kiem tra container:
-
-```powershell
-docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml ps
-```
-
-Xem log service chinh:
-
-```powershell
-docker logs -f nids-inference-api
-docker logs -f nids-flink-pipeline
-docker logs -f nids-inference-worker
-docker logs -f nids-prediction-consumer
-docker logs -f nids-sensor
-```
-
-Kiem tra API model:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/health
-Invoke-RestMethod http://127.0.0.1:8000/metrics
-```
-
-Neu inference API bao thieu model/scaler, kiem tra cac seed artifact:
-
-```text
-Data/models/cnn_lstm_luflow.keras
-Data/models/model_metadata.json
-Data/processed_data/standard_scaler.joblib
-```
-
-Neu attack console khong tao duoc job, kiem tra:
-
-```powershell
-docker logs -f nids-attack-console
-docker logs -f nids-attacker
-docker logs -f nids-gateway
-```
+Không nên commit các artifact runtime lớn nếu chúng chỉ là dữ liệu sinh ra khi chạy demo.
