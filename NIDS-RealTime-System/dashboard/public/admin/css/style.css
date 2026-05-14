@@ -737,6 +737,19 @@ body {
     height: 8px;
 }
 
+.incident-automation-panel {
+    min-width: 150px;
+    padding: 10px 12px;
+    border: 1px solid rgba(88, 166, 255, 0.18);
+    border-radius: 10px;
+    background: rgba(88, 166, 255, 0.06);
+}
+
+.incident-automation-panel--applied {
+    border-color: rgba(248, 81, 73, 0.28);
+    background: rgba(248, 81, 73, 0.08);
+}
+
 .incident-detail-panel {
     margin-bottom: 1rem;
     padding: 16px 18px;

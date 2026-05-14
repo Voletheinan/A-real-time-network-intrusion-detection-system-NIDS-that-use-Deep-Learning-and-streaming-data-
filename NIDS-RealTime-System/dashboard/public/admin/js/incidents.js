@@ -195,7 +195,7 @@ function formatLabelSource(rawValue) {
     if (!value) return 'N/A';
     if (value === 'model_inference') return 'Model inference';
     if (value === 'ground_truth_stream') return 'Ground truth stream';
-    if (value === 'human_in_the_loop') return 'Human review';
+    if (value === 'human_in_the_loop') return 'Legacy human review';
     if (value === 'auto_signature') return 'Auto signature';
 
     return value
@@ -208,8 +208,8 @@ function formatLabelSource(rawValue) {
 function formatLabelStatus(rawValue) {
     const value = String(rawValue || '').trim().toLowerCase();
     if (!value) return 'N/A';
-    if (value === 'pending_review') return 'Pending review';
-    if (value === 'confirmed_human') return 'Confirmed by human';
+    if (value === 'pending_review') return 'Pending automated label';
+    if (value === 'confirmed_human') return 'Confirmed label';
     if (value === 'ground_truth') return 'Ground truth';
 
     return value
@@ -223,7 +223,7 @@ function formatResponseMode(rawValue) {
     const value = String(rawValue || '').trim().toLowerCase();
     if (!value) return 'N/A';
     if (value === 'record_only') return 'Record only';
-    if (value === 'dashboard_review') return 'Dashboard review';
+    if (value === 'dashboard_review') return 'Dashboard monitoring';
     if (value === 'admin_notification') return 'Notify admin';
     if (value === 'automatic_mitigation') return 'Automatic mitigation';
     if (value === 'baseline_monitoring') return 'Baseline monitoring';
@@ -332,14 +332,17 @@ function updateSummary() {
     const notifyCount = incidents.filter((item) => Boolean(item.notification_required)).length;
     const autoCount = incidents.filter((item) => Boolean(item.auto_executed)).length;
     const blockedCount = incidents.filter((item) => item.status === 'blocked').length;
-    const reviewedCount = incidents.filter((item) => ['reviewed', 'ignored'].includes(item.status)).length;
+    const processedCount = incidents.filter((item) => (
+        Boolean(item.auto_executed) ||
+        ['blocked', 'reviewed', 'ignored'].includes(String(item.status || '').toLowerCase())
+    )).length;
 
     if (INCIDENTS_ELEMENTS.total) INCIDENTS_ELEMENTS.total.textContent = String(total);
     if (INCIDENTS_ELEMENTS.open) INCIDENTS_ELEMENTS.open.textContent = String(openCount);
     if (INCIDENTS_ELEMENTS.notify) INCIDENTS_ELEMENTS.notify.textContent = String(notifyCount);
     if (INCIDENTS_ELEMENTS.auto) INCIDENTS_ELEMENTS.auto.textContent = String(autoCount);
     if (INCIDENTS_ELEMENTS.blocked) INCIDENTS_ELEMENTS.blocked.textContent = String(blockedCount);
-    if (INCIDENTS_ELEMENTS.reviewed) INCIDENTS_ELEMENTS.reviewed.textContent = String(reviewedCount);
+    if (INCIDENTS_ELEMENTS.reviewed) INCIDENTS_ELEMENTS.reviewed.textContent = String(processedCount);
     if (INCIDENTS_ELEMENTS.openBadge) INCIDENTS_ELEMENTS.openBadge.textContent = `${openCount} open`;
 }
 
@@ -515,10 +518,10 @@ function renderDetailPanel(incident) {
             renderMetricItem('Auto action at', formatDateTime(incident.auto_action_applied_at)),
             renderMetricItem('Auto action by', incident.auto_action_applied_by)
         ]),
-        renderMetricCard('Review Trail', [
+        renderMetricCard('Automation Trail', [
             renderMetricItem('Status', incident.status, { always: true }),
-            renderMetricItem('Reviewed by', incident.reviewed_by),
-            renderMetricItem('Reviewed at', formatDateTime(incident.reviewed_at)),
+            renderMetricItem('Handled by', pickFirstValue(incident.auto_action_applied_by, incident.last_action_by, incident.reviewed_by)),
+            renderMetricItem('Handled at', formatDateTime(pickFirstValue(incident.auto_action_applied_at, incident.reviewed_at, incident.updated_at))),
             renderMetricItem('Last action', incident.last_action_type),
             renderMetricItem('Last action by', incident.last_action_by),
             renderMetricItem('Notes', incident.last_action_notes),
@@ -544,6 +547,31 @@ function renderDetailPanel(incident) {
     `;
 }
 
+function renderAutomationPanel(incident) {
+    const responseMode = formatResponseMode(incident.response_mode);
+    const recommendedAction = incident.recommended_action || incident.auto_action_type || 'monitor';
+    const executor = pickFirstValue(incident.auto_action_applied_by, incident.last_action_by, 'policy-engine');
+    const handledAt = formatDateTime(pickFirstValue(incident.auto_action_applied_at, incident.updated_at, incident.created_at));
+
+    if (incident.auto_executed) {
+        return `
+            <div class="incident-automation-panel incident-automation-panel--applied">
+                <div class="fw-semibold text-danger">Auto mitigation applied</div>
+                <small class="text-secondary d-block mt-1">${escapeHtml(incident.auto_action_type || recommendedAction)}</small>
+                <small class="text-secondary d-block mt-1">${escapeHtml(executor)} | ${escapeHtml(handledAt)}</small>
+            </div>
+        `;
+    }
+
+    return `
+        <div class="incident-automation-panel">
+            <div class="fw-semibold text-light">Policy decision recorded</div>
+            <small class="text-secondary d-block mt-1">${escapeHtml(responseMode)}</small>
+            <small class="text-secondary d-block mt-1">Recommended: ${escapeHtml(recommendedAction)}</small>
+        </div>
+    `;
+}
+
 function renderIncidents() {
     updateSummary();
 
@@ -560,10 +588,8 @@ function renderIncidents() {
         const features = getIncidentFeatures(incident);
         const eventTimestamp = formatDateTime(incident.event_time || incident.created_at || Date.now());
         const createdTimestamp = formatDateTime(incident.created_at);
-        const reviewTimestamp = formatDateTime(incident.reviewed_at);
         const score = Number(incident.attack_score || 0);
         const scorePercent = formatPercent(score);
-        const disabled = ['reviewed', 'ignored'].includes(String(incident.status || '').toLowerCase()) ? 'disabled' : '';
         const protocolValue = pickFirstValue(incident.protocol, features.proto);
         const protocolName = mapProtocolName(protocolValue);
         const srcPort = pickFirstValue(incident.src_port, features.src_port);
@@ -579,9 +605,12 @@ function renderIncidents() {
         const lastAction = incident.last_action_type || 'No action';
         const responseMode = formatResponseMode(incident.response_mode);
         const notificationStatus = formatNotificationStatus(incident.notification_status, incident.notification_required);
-        const reviewMeta = incident.reviewed_by
-            ? `${incident.reviewed_by} | ${reviewTimestamp}`
-            : 'Chua review';
+        const automationTimestamp = formatDateTime(
+            pickFirstValue(incident.auto_action_applied_at, incident.reviewed_at, incident.updated_at)
+        );
+        const automationMeta = pickFirstValue(incident.auto_action_applied_by, incident.last_action_by, incident.reviewed_by)
+            ? `${pickFirstValue(incident.auto_action_applied_by, incident.last_action_by, incident.reviewed_by)} | ${automationTimestamp}`
+            : 'Policy engine dang theo doi';
         const actionMeta = incident.last_action_by
             ? `${incident.last_action_by}${incident.auto_executed ? ' (policy)' : ''}`
             : 'No executor';
@@ -642,18 +671,12 @@ function renderIncidents() {
                         <span class="badge ${notificationBadge(incident.notification_status, incident.notification_required)}">${escapeHtml(notificationStatus)}</span>
                         ${incident.auto_executed ? `<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Auto ${escapeHtml(incident.auto_action_type || 'action')}</span>` : ''}
                     </div>
-                    <small class="text-secondary d-block mt-2">${escapeHtml(reviewMeta)}</small>
+                    <small class="text-secondary d-block mt-2">${escapeHtml(automationMeta)}</small>
                     <small class="text-secondary d-block mt-1">Last action: ${escapeHtml(lastAction)}</small>
                     <small class="text-secondary d-block mt-1">Executor: ${escapeHtml(actionMeta)}</small>
                 </td>
                 <td>
-                    ${incident.auto_executed ? `<small class="text-danger d-block mb-2">Policy auto-mitigation da duoc ap dung.</small>` : ''}
-                    <div class="d-flex flex-wrap gap-2">
-                        <button class="btn btn-sm btn-outline-secondary incident-action" data-action="ignore" data-id="${escapeHtml(incident.incident_id)}" ${disabled}>Ignore</button>
-                        <button class="btn btn-sm btn-outline-info incident-action" data-action="mark_benign" data-id="${escapeHtml(incident.incident_id)}" ${disabled}>Mark Benign</button>
-                        <button class="btn btn-sm btn-outline-warning incident-action" data-action="rate_limit" data-id="${escapeHtml(incident.incident_id)}" ${disabled}>Rate Limit</button>
-                        <button class="btn btn-sm btn-outline-danger incident-action" data-action="block_source" data-id="${escapeHtml(incident.incident_id)}" ${disabled}>Block Source</button>
-                    </div>
+                    ${renderAutomationPanel(incident)}
                 </td>
             </tr>
             <tr class="incident-detail-row">
@@ -671,27 +694,6 @@ function setFeedback(message, tone = 'secondary') {
     INCIDENTS_ELEMENTS.feedback.textContent = message;
 }
 
-async function applyAction(incidentId, actionType) {
-    const notes = window.prompt(`Optional note for ${actionType}:`, '') || '';
-    const response = await fetch(`/api/incidents/${incidentId}/actions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            action_type: actionType,
-            reviewer: 'admin',
-            notes
-        })
-    });
-
-    const payload = await response.json();
-    if (!response.ok || !payload.success) {
-        throw new Error(payload.error || `Failed to apply action ${actionType}`);
-    }
-
-    setFeedback(`Action "${actionType}" applied to incident ${incidentId}.`, 'success');
-    await fetchIncidents();
-}
-
 function bindEvents() {
     INCIDENTS_ELEMENTS.refreshButton?.addEventListener('click', () => {
         fetchIncidents().catch((error) => setFeedback(error.message, 'danger'));
@@ -700,23 +702,6 @@ function bindEvents() {
     INCIDENTS_ELEMENTS.statusFilter?.addEventListener('change', renderIncidents);
     INCIDENTS_ELEMENTS.severityFilter?.addEventListener('change', renderIncidents);
     INCIDENTS_ELEMENTS.queryFilter?.addEventListener('input', renderIncidents);
-
-    INCIDENTS_ELEMENTS.table?.addEventListener('click', async (event) => {
-        const button = event.target.closest('.incident-action');
-        if (!button) return;
-
-        const incidentId = button.dataset.id;
-        const actionType = button.dataset.action;
-        button.disabled = true;
-
-        try {
-            await applyAction(incidentId, actionType);
-        } catch (error) {
-            setFeedback(error.message, 'danger');
-        } finally {
-            button.disabled = false;
-        }
-    });
 }
 
 function initSocket() {

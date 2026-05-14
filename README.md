@@ -88,7 +88,9 @@ Nhom lab tan cong:
 
 | Dich vu | URL |
 | --- | --- |
-| Dashboard | `http://localhost:3000` |
+| Dashboard tong quan | `http://localhost:3000/admin/dashboard` |
+| Security Incidents | `http://localhost:3000/admin/incidents` |
+| Protected Assets | `http://localhost:3000/admin/protected-assets` |
 | Attack Console | `http://localhost:3001` |
 | Protected Web qua Gateway | `http://localhost:8088` |
 | Inference API | `http://localhost:8000` |
@@ -98,12 +100,139 @@ Nhom lab tan cong:
 | MongoDB | `localhost:27018` |
 | Elasticsearch | `http://localhost:9200` |
 
-## 5. Cach chay nhanh
+## 5. Huong dan chay he thong
+
+### 5.1 Yeu cau truoc khi chay
+
+Can cai san:
+
+- Docker Desktop va Docker Compose.
+- PowerShell tren Windows.
+- Toi thieu 8 GB RAM trong Docker Desktop de chay du Kafka, Flink, MongoDB, model API va dashboard.
+
+Kiem tra Docker dang san sang:
+
+```powershell
+docker version
+docker compose version
+```
+
+Neu may da co service dung cac cong `3000`, `3001`, `5000`, `8000`, `8080`, `8081`, `8088`, `9092`, `9200`, `27018`, hay tat service do truoc khi chay stack.
+
+### 5.2 Chay full stack bang Docker Compose
 
 Chay tu thu muc workspace `DA2`:
 
 ```powershell
 docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml up --build
+```
+
+Lenh nay se build image `nids-app:local`, `nids-flink:local` va chay toan bo pipeline:
+
+```text
+Kafka -> Flink -> Inference API -> Inference Worker -> Prediction Consumer -> MongoDB -> Dashboard
+```
+
+Neu muon chay nen de van dung terminal khac:
+
+```powershell
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml up -d --build
+```
+
+Kiem tra trang thai container:
+
+```powershell
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml ps
+```
+
+Cho den khi cac service chinh o trang thai `running` hoac `healthy`, sau do mo:
+
+| Man hinh | URL |
+| --- | --- |
+| Dashboard tong quan | `http://localhost:3000/admin/dashboard` |
+| Security Incidents | `http://localhost:3000/admin/incidents` |
+| Protected Assets | `http://localhost:3000/admin/protected-assets` |
+| Attack Console | `http://localhost:3001` |
+| Protected Web | `http://localhost:8088` |
+| Kafka UI | `http://localhost:8080` |
+| Flink UI | `http://localhost:8081` |
+| Inference API health | `http://localhost:8000/health` |
+
+### 5.3 Chay nhanh lab/demo attack
+
+Neu chi can demo luong tan cong HTTP flood qua gateway, dung script Phase 3:
+
+```powershell
+cd NIDS-RealTime-System/docker
+.\phase3-up.ps1
+```
+
+Script nay start cac service can cho demo lab: Kafka, MongoDB, dashboard, inference API, Flink pipeline, inference worker, prediction consumer, protected web, gateway, sensor, attacker va attack console.
+
+Luu y: `phase3-up.ps1` khong build image. Neu moi clone repo hoac vua sua Dockerfile/dependency, hay build truoc:
+
+```powershell
+cd ..\..
+docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml build
+cd NIDS-RealTime-System/docker
+.\phase3-up.ps1
+```
+
+### 5.4 Tao traffic tan cong de kiem tra dashboard
+
+Chay attack verification tu PowerShell:
+
+```powershell
+cd NIDS-RealTime-System/docker
+.\phase3-verify.ps1
+```
+
+Hoac tao job bang API:
+
+```powershell
+$body = @{
+  target_asset_id = "protected-web"
+  attack_type = "http_flood"
+  rate = 25
+  duration_seconds = 4
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:3001/api/jobs" `
+  -ContentType "application/json" `
+  -Body $body
+```
+
+Sau do xem:
+
+- `http://localhost:3000/admin/dashboard`: prediction/alert realtime.
+- `http://localhost:3000/admin/incidents`: incident va policy automation.
+- `docker logs -f nids-sensor`: sensor publish flow tu gateway log.
+- `docker logs -f nids-prediction-consumer`: decision va incident duoc tao.
+
+### 5.5 Cac lenh van hanh hay dung
+
+Xem log cac service chinh:
+
+```powershell
+docker logs -f nids-dashboard
+docker logs -f nids-inference-api
+docker logs -f nids-flink-pipeline
+docker logs -f nids-inference-worker
+docker logs -f nids-prediction-consumer
+docker logs -f nids-sensor
+```
+
+Restart rieng dashboard sau khi sua Pug/JS/CSS:
+
+```powershell
+docker restart nids-dashboard
+```
+
+Restart rieng model API sau khi thay artifact model:
+
+```powershell
+docker restart nids-inference-api
 ```
 
 Dung stack:
@@ -118,18 +247,14 @@ Dung va xoa volume:
 docker compose -f NIDS-RealTime-System/docker/kafka-docker-compose.yml down -v
 ```
 
-Neu chi muon chay nhom lab/demo Phase 3, co script:
+Xoa volume se mat du lieu Kafka, MongoDB, Elasticsearch va MLflow da sinh trong lan chay truoc.
+
+### 5.6 Kiem tra API nhanh
 
 ```powershell
-cd NIDS-RealTime-System/docker
-.\phase3-up.ps1
-```
-
-Kiem tra nhanh bang attack job:
-
-```powershell
-cd NIDS-RealTime-System/docker
-.\phase3-verify.ps1
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/metrics
+Invoke-RestMethod http://127.0.0.1:3000/api/stats
 ```
 
 ## 6. Kich ban traffic va tan cong
@@ -311,8 +436,8 @@ Severity policy:
 | --- | --- | --- |
 | `normal` | score < 0.55 | baseline monitoring |
 | `low` | score >= 0.55 | record only |
-| `medium` | score >= 0.75 | dua vao dashboard review |
-| `high` | score >= 0.90 | can admin notification |
+| `medium` | score >= 0.75 | dua vao dashboard monitoring |
+| `high` | score >= 0.90 | tu dong escalated va gui admin notification |
 | `critical` | score >= 0.95 | auto action theo config, mac dinh `block_source` |
 
 ## 10. Continuous learning va retrain

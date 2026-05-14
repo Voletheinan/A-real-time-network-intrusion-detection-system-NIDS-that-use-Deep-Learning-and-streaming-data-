@@ -5,7 +5,7 @@ block main
         .d-flex.justify-content-between.align-items-center.mb-4
             div
                 h3.fw-bold.mb-1.text-light Security Incidents
-                p.text-secondary.mb-0 Quan ly incident va thao tac thu cong cho asset protected
+                p.text-secondary.mb-0 Giam sat incident va policy xu ly tu dong cho asset protected
             .d-flex.align-items-center.gap-2
                 span.badge.bg-danger#incident-open-count 0 open
                 button.btn.btn-outline-light.btn-sm#refresh-incidents(type="button")
@@ -21,7 +21,7 @@ block main
             .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
-                        small.text-secondary Open Review
+                        small.text-secondary Open / Monitoring
                         h3.text-danger.mb-0#incident-open 0
             .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
@@ -41,13 +41,13 @@ block main
             .col-xl-2.col-md-4.col-sm-6
                 .card.bg-dark.border.border-secondary.h-100
                     .card-body
-                        small.text-secondary Reviewed / Ignored
+                        small.text-secondary Processed
                         h3.text-info.mb-0#incident-reviewed 0
 
         .card.bg-dark.border.border-secondary.mb-4
             .card-header.bg-transparent.border-secondary
-                h6.mb-0.text-light Hybrid Response Policy
-                small.text-secondary AI danh gia theo attack score, nhung chi critical moi auto can thiep
+                h6.mb-0.text-light Automated Response Policy
+                small.text-secondary AI danh gia theo attack score va tu dong gan response mode cho tung incident
             .card-body
                 .row.g-3
                     .col-lg-3.col-md-6
@@ -59,17 +59,17 @@ block main
                         .policy-tier-card.policy-tier-card--medium
                             .policy-tier-label Medium
                             .policy-tier-range Score 0.75 - 0.89
-                            .policy-tier-copy Day len dashboard incidents de analyst review thu cong.
+                            .policy-tier-copy Day len dashboard incidents de theo doi tu dong, khong can duyet thu cong.
                     .col-lg-3.col-md-6
                         .policy-tier-card.policy-tier-card--high
                             .policy-tier-label High
                             .policy-tier-range Score 0.90 - 0.94
-                            .policy-tier-copy Danh dau escalated, can quan tri vien xu ly uu tien.
+                            .policy-tier-copy Tu dong escalated va gui notification cho quan tri vien theo policy.
                     .col-lg-3.col-md-6
                         .policy-tier-card.policy-tier-card--critical
                             .policy-tier-label Critical
                             .policy-tier-range Score >= 0.95
-                            .policy-tier-copy Tu dong mitigation theo policy va van giu kha nang review sau do.
+                            .policy-tier-copy Tu dong mitigation theo policy va ghi nhan action cua system-policy.
 
         .card.bg-dark.border.border-secondary.mb-4
             .card-header.bg-transparent.border-secondary
@@ -112,10 +112,10 @@ block main
 
         .card.bg-dark.border.border-secondary
             .card-header.bg-transparent.border-secondary
-                h6.mb-0.text-light Lich su thao tac
-                small.text-secondary Ket qua xu ly moi nhat cua admin
+                h6.mb-0.text-light Lich su automation
+                small.text-secondary Ket qua xu ly moi nhat tu policy engine
             .card-body
-                #action-feedback.alert.alert-secondary.mb-0 Chua co thao tac nao trong phien nay.
+                #action-feedback.alert.alert-secondary.mb-0 Dang theo doi incidents theo policy tu dong.
 
     script(src="/socket.io/socket.io.js")
     script(src="/admin/js/incidents.js")
