@@ -1,0 +1,29 @@
+deployment:
+  name: wifi-10-14-50-edge
+
+machines:
+  core:
+    ip: 10.14.50.17
+  edge:
+    ip: 10.14.50.136
+  attacker:
+    ip: 10.14.50.136
+
+network:
+  hotspot_cidr: 10.14.50.0/24
+  protected_cidr: 192.168.1.0/24
+  protected_host_cidr: 192.168.1.10/32
+
+ports:
+  kafka_external: 9092
+  dashboard: 3000
+  inference_api: 8000
+  gateway: 8088
+  attack_console: 3001
+  kafka_ui: 8080
+  flink_ui: 8081
+  mlflow: 5000
+
+options:
+  include_traffic_producer: false
+  include_continuous_learning: false
